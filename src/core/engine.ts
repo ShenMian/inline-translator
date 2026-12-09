@@ -4,12 +4,13 @@ import { joinSelectors, matchRules, type EffectiveRule } from '../lib/rules';
 import type { Settings } from '../lib/settings';
 import { BUILTIN_RULES } from '../rules/builtin';
 import { getService, ServiceError, type TranslateService } from '../services';
-import { getShadow, isBlockedByAncestor, isGroup, isInsideOurs, isOurs, tagOf } from './filter';
+import { isBlockedByAncestor, isGroup, isInsideOurs, isOurs } from './filter';
 import { Mutations } from './mutations';
 import { Watcher } from './observe';
-import { injectStyles, measureLines, removePending, removeWrapper, renderPending, renderPendingSkeleton, renderTranslation } from './render';
+import { measureLines, removePending, removeWrapper, renderPending, renderPendingSkeleton, renderTranslation } from './render';
 import { restore } from './serialize';
 import { captureScrollAnchor, restoreScrollAnchor } from './scroll';
+import { Roots } from './roots';
 import type { Paragraph, Root, WalkContext } from './types';
 import { Viewport } from './viewport';
 import { extractParagraphs, isBlock } from './walk';
@@ -51,17 +52,19 @@ export class Engine {
   active = false;
   onStatus?: (s: EngineStatus) => void;
 
-  private settings: Settings;
+  /** @internal Shared with the split-out modules through their Host interfaces. */
+  settings: Settings;
   private service: TranslateService;
-  private rule: EffectiveRule;
-  private base: Omit<WalkContext, 'styles' | 'blockDesc' | 'shell' | 'onHidden'>;
-  private watcher: Watcher;
+  /** @internal */
+  rule: EffectiveRule;
+  /** @internal */
+  base: Omit<WalkContext, 'styles' | 'blockDesc' | 'shell' | 'onHidden'>;
+  /** @internal */
+  watcher: Watcher;
   private viewport: Viewport;
   private nodePara = new WeakMap<Node, Paragraph>();
   private wrappers = new Set<Paragraph>();
-  private subRoots = new Set<Node>();
-  private frameListeners = new WeakSet<HTMLIFrameElement>();
-  private styleRoots = new Map<Document | ShadowRoot, () => void>();
+  private roots: Roots;
 
   private queue: Paragraph[] = [];
   private queueChars = 0;
@@ -96,6 +99,7 @@ export class Engine {
     this.base = this.baseFor(this.rule);
     this.mutations = new Mutations(this);
     this.viewport = new Viewport(this);
+    this.roots = new Roots(this);
     this.watcher = new Watcher(
       (containers, textMutated) => this.mutations.onMutations(containers, textMutated),
       () => this.restart(),
@@ -137,7 +141,7 @@ export class Engine {
     if (this.active || this.destroyed || !document.body) return;
     this.active = true;
     this.lastRoute = routeKey(location.href);
-    this.applyStyles(document);
+    this.roots.applyStyles(document);
     this.viewport.start();
     this.mutations.start();
     this.scanRoot(document.body);
@@ -147,7 +151,7 @@ export class Engine {
     // Catch custom elements that attach shadow roots asynchronously shortly after document_idle
     this.shadowTimer = setTimeout(() => {
       this.shadowTimer = null;
-      if (this.active && document.body) this.discoverSubRoots(document.body);
+      if (this.active && document.body) this.roots.discoverSubRoots(document.body);
     }, 900);
     this.emitStatus();
   }
@@ -165,8 +169,7 @@ export class Engine {
     this.navCleanup = null;
     if (this.shadowTimer) clearTimeout(this.shadowTimer);
     this.shadowTimer = null;
-    this.subRoots.clear();
-    this.disposeStyles();
+    this.roots.stop();
     this.queue = [];
     this.queueChars = 0;
     if (this.flushTimer) clearTimeout(this.flushTimer);
@@ -192,7 +195,7 @@ export class Engine {
     this.stop();
     for (const p of this.wrappers) removeWrapper(p);
     this.wrappers.clear();
-    this.disposeStyles();
+    this.roots.disposeStyles();
   }
 
   /** Spot-translate (or toggle off) the single paragraph block under the user's pointer (Alt-hover). */
@@ -234,9 +237,9 @@ export class Engine {
     const rootNode = cur.getRootNode();
     if (
       (rootNode.nodeType === Node.DOCUMENT_NODE || rootNode.nodeType === Node.DOCUMENT_FRAGMENT_NODE) &&
-      !this.styleRoots.has(rootNode as Document | ShadowRoot)
+      !this.roots.hasStyles(rootNode as Document | ShadowRoot)
     ) {
-      this.applyStyles(rootNode as Document | ShadowRoot);
+      this.roots.applyStyles(rootNode as Document | ShadowRoot);
     }
 
     const to = this.settings.targetLang;
@@ -337,17 +340,14 @@ export class Engine {
     this.rule = nextRule;
     this.base = this.baseFor(nextRule);
     if (!this.active) {
-      if (s.style !== prev.style && this.styleRoots.size) {
-        for (const root of Array.from(this.styleRoots.keys())) this.applyStyles(root);
-      }
+      if (s.style !== prev.style) this.roots.restyleAll();
       return;
     }
     if (retranslate || rulesChanged || siteRuleChanged) {
       this.stop();
       this.start();
     } else if (styleChanged) {
-      // Swap stylesheets in place; the DOM and the cache stay untouched
-      for (const root of Array.from(this.styleRoots.keys())) this.applyStyles(root);
+      this.roots.restyleAll();
     }
     if (pendingChanged) {
       // Restyle live indicators in place; in-flight requests and results stay untouched
@@ -383,16 +383,6 @@ export class Engine {
     };
   }
 
-  private applyStyles(root: Document | ShadowRoot): void {
-    this.styleRoots.get(root)?.();
-    this.styleRoots.set(root, injectStyles(root, this.rule.css, this.settings.style));
-  }
-
-  private disposeStyles(): void {
-    for (const dispose of this.styleRoots.values()) dispose();
-    this.styleRoots.clear();
-  }
-
   private restart(): void {
     this.stop();
     this.start();
@@ -400,10 +390,11 @@ export class Engine {
 
   // ---------- scan & register ----------
 
-  private scanRoot(root: Root, immediate = false): void {
+  /** @internal Used by root discovery to scan newly found shadow roots and iframes. */
+  scanRoot(root: Root, immediate = false): void {
     const ctx = this.freshCtx();
     for (const p of extractParagraphs(root, ctx)) this.register(p, ctx, immediate);
-    this.discoverSubRoots(root);
+    this.roots.discoverSubRoots(root);
   }
 
   private register(p: Paragraph, ctx: WalkContext, immediate = false): void {
@@ -437,51 +428,6 @@ export class Engine {
     }
     for (const n of p.nodes) this.nodePara.set(n, p);
     if (immediate || !this.viewport.observe(p, ctx)) this.enqueue(p);
-  }
-
-  /** Pierce shadow roots and same-origin iframes; cross-origin iframes get their own all_frames injection. */
-  private discoverSubRoots(root: Root): void {
-    // Use nodeType rather than instanceof Element so cross-realm iframe elements match too
-    const els =
-      root.nodeType === Node.ELEMENT_NODE
-        ? (root as Element).querySelectorAll('*')
-        : (root as ShadowRoot).querySelectorAll('*');
-    for (const el of Array.from(els)) {
-      if (isOurs(el) || isInsideOurs(el)) continue;
-      // Shadow/iframe piercing must honor ignore regions too, or chrome web components leak translations
-      if (this.base.ignoreSel && el.closest(this.base.ignoreSel)) continue;
-      const sr = getShadow(el);
-      if (sr && !this.subRoots.has(sr)) {
-        this.subRoots.add(sr);
-        this.applyStyles(sr);
-        this.scanRoot(sr);
-        this.watcher.observe(sr);
-      }
-      if (tagOf(el) === 'IFRAME') {
-        const frame = el as HTMLIFrameElement;
-        const tryRegister = () => {
-          if (!this.active) return;
-          try {
-            const doc = frame.contentDocument;
-            if (doc?.body && !this.subRoots.has(doc.body)) {
-              this.subRoots.add(doc.body);
-              this.applyStyles(doc);
-              // Cross-document elements make IO unreliable → enqueue directly
-              this.scanRoot(doc.body, true);
-              this.watcher.observe(doc.body);
-            }
-          } catch {
-            // Cross-origin iframe inaccessible; covered by its own all_frames injection
-          }
-        };
-        tryRegister();
-        // The iframe may finish loading after the parent scan (or change src later)
-        if (!this.frameListeners.has(frame)) {
-          this.frameListeners.add(frame);
-          frame.addEventListener('load', tryRegister);
-        }
-      }
-    }
   }
 
   // ---------- batch translation ----------
@@ -769,7 +715,7 @@ export class Engine {
       const immediate = r.ownerDocument !== document;
       const ps = extractParagraphs(r, ctx);
       for (const p of ps) this.register(p, ctx, immediate);
-      this.discoverSubRoots(r);
+      this.roots.discoverSubRoots(r);
     }
     this.cleanup();
   }
