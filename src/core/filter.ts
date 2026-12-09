@@ -89,6 +89,13 @@ export function safeMatches(el: Element, sel: string): boolean {
   }
 }
 
+/** Next ancestor in light DOM, or the shadow host when `el` sits directly in a shadow root. */
+export function parentOrHost(el: Element): Element | null {
+  if (el.parentElement) return el.parentElement;
+  const root = el.getRootNode();
+  return root.nodeType === Node.DOCUMENT_FRAGMENT_NODE ? ((root as ShadowRoot).host ?? null) : null;
+}
+
 export function isAtomic(el: Element, ctx: WalkContext): boolean {
   return (
     ATOMIC_TAGS.has(tagOf(el)) ||
@@ -169,12 +176,7 @@ export function isBlockedByAncestor(el: Element, ctx: WalkContext): boolean {
   while (cur) {
     if (isOurs(cur) || isAtomic(cur, ctx) || shouldSkip(cur, ctx)) return true;
     if (cur === cur.ownerDocument?.body) break;
-    if (cur.parentElement) {
-      cur = cur.parentElement;
-    } else {
-      const root = cur.getRootNode();
-      cur = root.nodeType === Node.DOCUMENT_FRAGMENT_NODE ? (root as ShadowRoot).host : null;
-    }
+    cur = parentOrHost(cur);
   }
   return false;
 }

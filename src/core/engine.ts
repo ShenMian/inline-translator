@@ -4,7 +4,7 @@ import { joinSelectors, matchRules, type EffectiveRule } from '../lib/rules';
 import type { Settings } from '../lib/settings';
 import { BUILTIN_RULES } from '../rules/builtin';
 import { getService, ServiceError, type TranslateService } from '../services';
-import { getShadow, isBlockedByAncestor, isGroup, isInsideOurs, isOurs, styleOf, tagOf } from './filter';
+import { getShadow, isBlockedByAncestor, isGroup, isInsideOurs, isOurs, parentOrHost, styleOf, tagOf } from './filter';
 import { Watcher } from './observe';
 import { injectStyles, measureLines, removePending, removeWrapper, renderPending, renderPendingSkeleton, renderTranslation } from './render';
 import { restore } from './serialize';
@@ -452,12 +452,7 @@ export class Engine {
       p.anchor.nodeType === Node.ELEMENT_NODE ? (p.anchor as Element) : (p.anchor.parentElement ?? p.root);
     while (cur && cur.nodeType === Node.ELEMENT_NODE) {
       if (styleOf(cur, ctx).display !== 'contents') return cur;
-      if (cur.parentElement) {
-        cur = cur.parentElement;
-      } else {
-        const root = cur.getRootNode();
-        cur = root.nodeType === Node.DOCUMENT_FRAGMENT_NODE ? (root as ShadowRoot).host : null;
-      }
+      cur = parentOrHost(cur);
     }
     return null;
   }
@@ -480,12 +475,7 @@ export class Engine {
       if ((oy === 'auto' || oy === 'scroll' || oy === 'overlay') && cur.clientHeight > 0 && cur.scrollHeight > cur.clientHeight + 4) {
         return cur;
       }
-      if (cur.parentElement) {
-        cur = cur.parentElement;
-      } else {
-        const root = cur.getRootNode();
-        cur = root.nodeType === Node.DOCUMENT_FRAGMENT_NODE ? (root as ShadowRoot).host : null;
-      }
+      cur = parentOrHost(cur);
     }
     return null;
   }
