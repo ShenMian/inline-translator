@@ -103,18 +103,22 @@ export class Engine {
     this.settings = settings;
     this.service = getService(settings);
     this.rule = matchRules(location.href, [...BUILTIN_RULES, ...settings.customRules]);
-    this.base = {
-      rule: this.rule,
-      onlySel: joinSelectors(this.rule.only),
-      ignoreSel: joinSelectors(this.rule.ignore),
-      blockSel: joinSelectors(this.rule.block),
-      inlineSel: joinSelectors(this.rule.inline),
-      keepSel: joinSelectors(this.rule.keep),
-    };
+    this.base = this.baseFor(this.rule);
     this.watcher = new Watcher(
       (containers, textMutated) => this.onMutations(containers, textMutated),
       () => this.restart(),
     );
+  }
+
+  private baseFor(rule: EffectiveRule): Omit<WalkContext, 'styles' | 'blockDesc' | 'shell' | 'onHidden'> {
+    return {
+      rule,
+      onlySel: joinSelectors(rule.only),
+      ignoreSel: joinSelectors(rule.ignore),
+      blockSel: joinSelectors(rule.block),
+      inlineSel: joinSelectors(rule.inline),
+      keepSel: joinSelectors(rule.keep),
+    };
   }
 
   private freshCtx(): WalkContext {
@@ -368,14 +372,7 @@ export class Engine {
     this.settings = s;
     this.service = getService(s);
     this.rule = nextRule;
-    this.base = {
-      rule: this.rule,
-      onlySel: joinSelectors(this.rule.only),
-      ignoreSel: joinSelectors(this.rule.ignore),
-      blockSel: joinSelectors(this.rule.block),
-      inlineSel: joinSelectors(this.rule.inline),
-      keepSel: joinSelectors(this.rule.keep),
-    };
+    this.base = this.baseFor(nextRule);
     if (!this.active) {
       if (s.style !== prev.style && this.styleRoots.size) {
         for (const root of Array.from(this.styleRoots.keys())) this.applyStyles(root);
