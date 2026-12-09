@@ -1,7 +1,7 @@
 import './style.css';
 import { browser } from 'wxt/browser';
 import { STYLE_IDS, loadSettings, saveSettings, type PendingStyle, type Settings, type StyleId } from '../../lib/settings';
-import { measureLines, renderPendingSkeleton, styleCss } from '../../core/render';
+import { measureLines, renderPending, renderPendingSkeleton, styleCss } from '../../core/render';
 import { openShortcutsPage, getToggleShortcut } from '../../lib/shortcut';
 import type { Paragraph } from '../../core/types';
 import type { EngineStatus } from '../../core/engine';
@@ -155,15 +155,12 @@ function renderPendingPreview(mode: PendingStyle): void {
       : "The skeleton reserves the original's line sizes; translations of a different length settle twice.";
   const src = $('pending-src');
   const txt = src.firstChild!;
+  const fake = { root: src, nodes: [txt], anchor: txt, text: src.textContent ?? '' } as unknown as Paragraph;
   if (mode === 'ring') {
-    const el = document.createElement('font');
-    el.className = 'ilt-p';
-    src.append(el);
+    renderPending(fake);
     return;
   }
-  const lines = measureLines([txt], txt);
-  const fake = { root: src, nodes: [txt], anchor: txt, text: src.textContent ?? '' } as unknown as Paragraph;
-  renderPendingSkeleton(fake, lines);
+  renderPendingSkeleton(fake, measureLines([txt], txt));
 }
 
 function renderForm(): void {
