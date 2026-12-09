@@ -17,6 +17,10 @@
   button { margin: 4px; }
   .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); border: 0; }
   #span-trap > span { display: none !important; }
+  .student-assignment-overview { list-style: none; box-sizing: border-box; border-top: 1px solid #ddd; border-bottom: 1px solid #ddd; padding: 12px 0; margin: 4px 0; }
+  .student-assignment-overview li { display: inline-block; }
+  .student-assignment-overview .title { font-weight: bold; padding-right: .5em; }
+  .student-assignment-overview .value { padding-right: 2em; }
 </style>
 </head>
 <body>
@@ -50,6 +54,13 @@ console.log(x);</pre>
 <ul id="tabstrip" style="display:block; padding:0; list-style:none;">
   <li style="display:inline-block; padding:4px 8px;">Tab one</li>
   <li style="display:inline-block; padding:4px 8px;">Tab two</li>
+</ul>
+<ul id="assignment-overview" class="student-assignment-overview">
+  <li><span class="title">Due</span><span class="value">Friday by 14:00</span></li>
+  <li><span class="title">Points</span><span class="value">50 points</span></li>
+  <li><span class="title">Submitting</span><span class="value">a file upload</span></li>
+  <li><span class="title">File types</span><span class="value">pdf</span></li>
+  <li><span class="title">Available</span><span class="value">until 20 Dec at 14:01</span></li>
 </ul>
 <div id="crumbs" style="display:flex; gap:6px; overflow:hidden;">
   <span style="white-space:nowrap;">Home crumb</span>

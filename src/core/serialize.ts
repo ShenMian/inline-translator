@@ -34,8 +34,7 @@ export function serializeRun(
       text += ' ';
     }
   };
-  const noteRightGap = (el: Element) => {
-    const cs = winOf(el).getComputedStyle(el);
+  const noteRightGap = (el: Element, cs = winOf(el).getComputedStyle(el)) => {
     if (parseFloat(cs.marginRight) > 0 || parseFloat(cs.paddingRight) > 0) marginGap = true;
   };
   const walk = (n: Node) => {
@@ -91,15 +90,19 @@ export function serializeRun(
       if (attrs.target === '_blank' && !attrs.rel) attrs.rel = 'noopener noreferrer';
       const id = tokens.length;
       const tok: Token = { kind: 'wrap', tag: tag.toLowerCase(), attrs };
+      const css: Record<string, string> = {};
+      const cs = winOf(el).getComputedStyle(el);
       if (tag === 'A') {
-        const cs = winOf(el).getComputedStyle(el);
-        tok.css = { color: cs.color, 'text-decoration-line': cs.textDecorationLine };
+        css.color = cs.color;
+        css['text-decoration-line'] = cs.textDecorationLine;
       }
+      if (parseInt(cs.fontWeight, 10) >= 600) css['font-weight'] = 'bold';
+      if (Object.keys(css).length) tok.css = css;
       tokens.push(tok);
       rich += `<t${id}>`;
       for (const c of el.childNodes) walk(c);
       rich += `</t${id}>`;
-      noteRightGap(el);
+      noteRightGap(el, cs);
       return;
     }
     for (const c of el.childNodes) walk(c);

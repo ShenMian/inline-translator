@@ -5,7 +5,7 @@ export interface Token {
   kind: 'wrap' | 'atomic';
   tag?: string;
   attrs?: Record<string, string>;
-  /** Computed link styling captured at serialize time so restored anchors match the original color/decoration. */
+  /** Computed styling captured at serialize time (link color/decoration, bold emphasis). */
   css?: Record<string, string>;
   el?: Element;
 }

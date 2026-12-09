@@ -5,7 +5,7 @@ A lean inline web page translator for Chrome / Edge / Firefox.
 ## Features
 
 - **Adaptive engine**: Block/inline decided by computed display; unknown sites work out of the box.
-- **Layout-safe placement**: Labels translate inline right of the original; prose gets its own line.
+- **Layout-safe placement**: Labels translate inline right of the original; prose gets its own line; label/value cells keep their row intact with the translation stacked below.
 - **Style inheritance**: Translations match the original typography, with 17 optional themes (underlines, borders, highlight, quote, blur, transparency, …) and a live popup preview.
 - **Rich text**: Placeholder round-trip, restored and sanitized.
 - **Dynamic content**: Debounced rescans, SPA restarts, Shadow DOM & same-origin iframe piercing.

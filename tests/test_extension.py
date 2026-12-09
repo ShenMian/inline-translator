@@ -238,6 +238,28 @@ def run_fixture(page):
         page.eval_on_selector("#tabstrip", "el => !el.querySelector(':scope > .ilt-t') && Array.from(el.children).every(li => { const w = li.querySelector('.ilt-t'); return !!w && getComputedStyle(w).display === 'inline'; })"),
     )
     check(
+        "fixture: label-value list cells stack translations below the row",
+        page.eval_on_selector(
+            "#assignment-overview",
+            """el => {
+                const lis = Array.from(el.querySelectorAll(':scope > li'));
+                return lis.length === 5 && lis.every(li => {
+                    const w = li.querySelector(':scope > .ilt-t');
+                    const title = li.querySelector('.title');
+                    const value = li.querySelector('.value');
+                    if (!w || !title || !value) return false;
+                    const wr = w.getBoundingClientRect();
+                    const tr = title.getBoundingClientRect();
+                    const vr = value.getBoundingClientRect();
+                    return getComputedStyle(w).display === 'block'
+                        && Math.abs(tr.top - vr.top) < 6
+                        && wr.top >= vr.bottom - 1
+                        && Math.abs(wr.left - li.getBoundingClientRect().left) < 2;
+                });
+            }""",
+        ),
+    )
+    check(
         "fixture: flex crumb translation inline",
         page.eval_on_selector("#crumb-last", "el => { const w = el.querySelector('.ilt-t'); return !!w && getComputedStyle(w).display === 'inline'; }"),
     )

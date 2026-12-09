@@ -125,6 +125,9 @@ const INLINE_MAX_CHARS = 24;
 const INLINE_MAX_WORDS = 4;
 const INLINE_MAX_CJK = 12;
 
+/** Shrink-wrapped inline boxes that hold a whole row cell (table cells, list items). */
+const CELL_DISPLAYS = new Set(['inline-block', 'inline-table', 'inline-list-item']);
+
 /** Walk up across shadow boundaries. Per HTML5, <header>/<footer> inside <article>/<main>/<section>
  *  are sectioning headers rather than site-wide chrome banners. */
 function inChrome(el: Element): boolean {
@@ -156,6 +159,23 @@ function isShortInlineText(text: string): boolean {
   return text.trim().split(/\s+/).length <= INLINE_MAX_WORDS;
 }
 
+/** A run made of several text-bearing pieces (label + value) inside one shrink-wrapped cell.
+ *  Appending its translation inline would widen the cell and reflow the row around it. */
+function isStructuredCell(p: Paragraph, cs: CSSStyleDeclaration): boolean {
+  if (!CELL_DISPLAYS.has(cs.display)) return false;
+  const hasText = /[\p{L}\p{N}]/u;
+  let pieces = 0;
+  for (const n of p.nodes) {
+    if (n.nodeType === Node.TEXT_NODE) {
+      if (hasText.test(n.nodeValue ?? '')) pieces++;
+    } else if (hasText.test((n as Element).textContent ?? '')) {
+      pieces++;
+    }
+    if (pieces > 1) return true;
+  }
+  return false;
+}
+
 function isInlineUnit(p: Paragraph, blockSel = '', inlineSel = ''): boolean {
   const r = p.root;
   if (blockSel && safeMatches(r, blockSel)) return false;
@@ -164,6 +184,7 @@ function isInlineUnit(p: Paragraph, blockSel = '', inlineSel = ''): boolean {
   const tag = tagOf(r);
   const win = winOf(r);
   const cs = win.getComputedStyle(r);
+  if (isStructuredCell(p, cs)) return false;
   if (FLEX_DISPLAYS.has(cs.display) || cs.whiteSpace === 'nowrap') return true;
   if (PROSE_TAGS.has(tag) || (p.preWhitespace && p.text.includes('\n'))) return false;
   if (!isShortInlineText(p.text)) return false;
