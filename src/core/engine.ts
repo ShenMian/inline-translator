@@ -4,13 +4,14 @@ import { joinSelectors, matchRules, type EffectiveRule } from '../lib/rules';
 import type { Settings } from '../lib/settings';
 import { BUILTIN_RULES } from '../rules/builtin';
 import { getService, ServiceError, type TranslateService } from '../services';
-import { getShadow, isBlockedByAncestor, isGroup, isInsideOurs, isOurs, parentOrHost, styleOf, tagOf } from './filter';
+import { getShadow, isBlockedByAncestor, isGroup, isInsideOurs, isOurs, tagOf } from './filter';
 import { Mutations } from './mutations';
 import { Watcher } from './observe';
 import { injectStyles, measureLines, removePending, removeWrapper, renderPending, renderPendingSkeleton, renderTranslation } from './render';
 import { restore } from './serialize';
 import { captureScrollAnchor, restoreScrollAnchor } from './scroll';
 import type { Paragraph, Root, WalkContext } from './types';
+import { Viewport } from './viewport';
 import { extractParagraphs, isBlock } from './walk';
 
 const BATCH_ITEMS = 8;
@@ -55,9 +56,7 @@ export class Engine {
   private rule: EffectiveRule;
   private base: Omit<WalkContext, 'styles' | 'blockDesc' | 'shell' | 'onHidden'>;
   private watcher: Watcher;
-  private io: IntersectionObserver | null = null;
-  private scrollerIos = new Map<Element, IntersectionObserver>();
-  private ioTargets = new Map<Element, Paragraph[]>();
+  private viewport: Viewport;
   private nodePara = new WeakMap<Node, Paragraph>();
   private wrappers = new Set<Paragraph>();
   private subRoots = new Set<Node>();
@@ -96,6 +95,7 @@ export class Engine {
     this.rule = matchRules(location.href, [...BUILTIN_RULES, ...settings.customRules]);
     this.base = this.baseFor(this.rule);
     this.mutations = new Mutations(this);
+    this.viewport = new Viewport(this);
     this.watcher = new Watcher(
       (containers, textMutated) => this.mutations.onMutations(containers, textMutated),
       () => this.restart(),
@@ -138,10 +138,7 @@ export class Engine {
     this.active = true;
     this.lastRoute = routeKey(location.href);
     this.applyStyles(document);
-    this.io = new IntersectionObserver((entries) => this.onIntersect(entries, this.io), {
-      rootMargin: '100% 0px 200% 0px',
-      threshold: 0,
-    });
+    this.viewport.start();
     this.mutations.start();
     this.scanRoot(document.body);
     this.watcher.observe(document.body);
@@ -161,11 +158,7 @@ export class Engine {
     for (const p of this.wrappers) removeWrapper(p);
     this.wrappers.clear();
     this.nodePara = new WeakMap();
-    this.io?.disconnect();
-    this.io = null;
-    for (const sio of this.scrollerIos.values()) sio.disconnect();
-    this.scrollerIos.clear();
-    this.ioTargets.clear();
+    this.viewport.stop();
     this.mutations.stop();
     this.watcher.disconnect();
     this.navCleanup?.();
@@ -413,55 +406,6 @@ export class Engine {
     this.discoverSubRoots(root);
   }
 
-  /** Walk past display:contents wrappers (which have 0x0 client rects and never trigger IO). */
-  private resolveIoTarget(p: Paragraph, ctx: WalkContext): Element | null {
-    let cur: Element | null =
-      p.anchor.nodeType === Node.ELEMENT_NODE ? (p.anchor as Element) : (p.anchor.parentElement ?? p.root);
-    while (cur && cur.nodeType === Node.ELEMENT_NODE) {
-      if (styleOf(cur, ctx).display !== 'contents') return cur;
-      cur = parentOrHost(cur);
-    }
-    return null;
-  }
-
-  private onIntersect(entries: IntersectionObserverEntry[], obs: IntersectionObserver | null): void {
-    for (const e of entries) {
-      if (!e.isIntersecting) continue;
-      const ps = this.ioTargets.get(e.target);
-      obs?.unobserve(e.target);
-      this.ioTargets.delete(e.target);
-      ps?.forEach((p) => this.enqueue(p));
-    }
-  }
-
-  /** Find an enclosing inner scroll container (overflow-y: auto/scroll) so IO rootMargin expands its scrollport. */
-  private findScrollRoot(el: Element, ctx: WalkContext): Element | null {
-    let cur: Element | null = el.parentElement;
-    while (cur && cur !== document.body && cur !== document.documentElement) {
-      const oy = styleOf(cur, ctx).overflowY;
-      if ((oy === 'auto' || oy === 'scroll' || oy === 'overlay') && cur.clientHeight > 0 && cur.scrollHeight > cur.clientHeight + 4) {
-        return cur;
-      }
-      cur = parentOrHost(cur);
-    }
-    return null;
-  }
-
-  private observerFor(target: Element, ctx: WalkContext): IntersectionObserver | null {
-    const scroller = this.findScrollRoot(target, ctx);
-    if (!scroller) return this.io;
-    let sio = this.scrollerIos.get(scroller);
-    if (!sio) {
-      sio = new IntersectionObserver((entries) => this.onIntersect(entries, sio!), {
-        root: scroller,
-        rootMargin: '100% 0px 200% 0px',
-        threshold: 0,
-      });
-      this.scrollerIos.set(scroller, sio);
-    }
-    return sio;
-  }
-
   private register(p: Paragraph, ctx: WalkContext, immediate = false): void {
     if (isSameLang(p.text, this.settings.targetLang)) return;
     const existing = this.nodePara.get(p.anchor);
@@ -492,22 +436,7 @@ export class Engine {
       }
     }
     for (const n of p.nodes) this.nodePara.set(n, p);
-    if (immediate) {
-      this.enqueue(p);
-      return;
-    }
-    const target = this.resolveIoTarget(p, ctx);
-    if (!target || target.ownerDocument !== document) {
-      this.enqueue(p);
-      return;
-    }
-    let list = this.ioTargets.get(target);
-    if (!list) {
-      list = [];
-      this.ioTargets.set(target, list);
-      this.observerFor(target, ctx)?.observe(target);
-    }
-    list.push(p);
+    if (immediate || !this.viewport.observe(p, ctx)) this.enqueue(p);
   }
 
   /** Pierce shadow roots and same-origin iframes; cross-origin iframes get their own all_frames injection. */
@@ -557,7 +486,8 @@ export class Engine {
 
   // ---------- batch translation ----------
 
-  private enqueue(p: Paragraph): void {
+  /** @internal Called by the viewport observers when a paragraph approaches the viewport. */
+  enqueue(p: Paragraph): void {
     if (!this.active || !this.isCurrent(p)) return;
     const key = cacheKey(this.service.id, this.settings.targetLang, p.rich);
     const cached = cacheGet(key);
