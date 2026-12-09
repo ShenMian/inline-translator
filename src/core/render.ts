@@ -208,22 +208,31 @@ function needsSlotGroup(p: Paragraph, parent: Node): parent is Element {
   return false;
 }
 
+/** Create the pending placeholder and insert it right after the anchor, or null when one is already
+ *  in place. `build` fills the element before insertion, so observers see one populated insert
+ *  instead of an empty node followed by appends. */
+function mountPending(p: Paragraph, className: string, build?: (el: HTMLElement) => void): HTMLElement | null {
+  if (p.pending?.isConnected) return null;
+  const parent = p.anchor.parentNode;
+  if (!parent) return null;
+  if (isPendingEl(p.anchor.nextSibling)) return null;
+  const doc = parent.ownerDocument ?? document;
+  const el = doc.createElement('font');
+  el.className = className;
+  el.setAttribute('translate', 'no');
+  el.setAttribute('aria-hidden', 'true');
+  (el as unknown as Record<string, unknown>)[MARK] = true;
+  build?.(el);
+  parent.insertBefore(el, p.anchor.nextSibling);
+  p.pending = el;
+  return el;
+}
+
 /** Text-less spinner at the translation's future spot while a request is in flight. Carries MARK +
  *  notranslate so walkers, observers and host translators all leave it alone; no .ilt-t class so
  *  wrapper counting/typography stay reserved for finished translations. */
 export function renderPending(p: Paragraph): void {
-  if (p.pending?.isConnected) return;
-  const parent = p.anchor.parentNode;
-  if (!parent) return;
-  if (isPendingEl(p.anchor.nextSibling)) return;
-  const doc = parent.ownerDocument ?? document;
-  const el = doc.createElement('font');
-  el.className = 'ilt-p notranslate';
-  el.setAttribute('translate', 'no');
-  el.setAttribute('aria-hidden', 'true');
-  (el as unknown as Record<string, unknown>)[MARK] = true;
-  parent.insertBefore(el, p.anchor.nextSibling);
-  p.pending = el;
+  mountPending(p, 'ilt-p notranslate');
 }
 
 function isPendingEl(node: Node | null): boolean {
@@ -263,29 +272,21 @@ export function measureLines(nodes: Node[], anchor: Node): PendingLine[] {
 
 /** Source-size skeleton: one shimmer bar per source line, same widths/line heights. */
 export function renderPendingSkeleton(p: Paragraph, lines: PendingLine[], blockSel = '', inlineSel = ''): void {
-  if (p.pending?.isConnected || !lines.length) return;
-  const parent = p.anchor.parentNode;
-  if (!parent) return;
-  if (isPendingEl(p.anchor.nextSibling)) return;
-  const doc = parent.ownerDocument ?? document;
+  if (!lines.length) return;
   const inline = isInlineUnit(p, blockSel, inlineSel);
-  const w = doc.createElement('font');
-  w.className = `ilt-p-sk notranslate${inline ? ' ilt-inline' : ''}`;
-  w.setAttribute('translate', 'no');
-  w.setAttribute('aria-hidden', 'true');
-  (w as unknown as Record<string, unknown>)[MARK] = true;
   const use = inline ? lines.slice(0, 1) : lines;
-  use.forEach((l, i) => {
-    const bar = doc.createElement('font');
-    bar.className = 'ilt-p-l';
-    const barH = Math.max(4, Math.round(l.height * 0.62));
-    bar.style.width = `${Math.round(l.width)}px`;
-    bar.style.height = `${barH}px`;
-    bar.style.marginBottom = i === use.length - 1 ? '0px' : `${Math.max(0, Math.round(l.height - barH))}px`;
-    w.append(bar);
+  mountPending(p, `ilt-p-sk notranslate${inline ? ' ilt-inline' : ''}`, (w) => {
+    const doc = w.ownerDocument;
+    use.forEach((l, i) => {
+      const bar = doc.createElement('font');
+      bar.className = 'ilt-p-l';
+      const barH = Math.max(4, Math.round(l.height * 0.62));
+      bar.style.width = `${Math.round(l.width)}px`;
+      bar.style.height = `${barH}px`;
+      bar.style.marginBottom = i === use.length - 1 ? '0px' : `${Math.max(0, Math.round(l.height - barH))}px`;
+      w.append(bar);
+    });
   });
-  parent.insertBefore(w, p.anchor.nextSibling);
-  p.pending = w;
 }
 
 export function removePending(p: Paragraph): void {
