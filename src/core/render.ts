@@ -1,10 +1,8 @@
 import { dirForLang } from '../lib/lang';
 import type { StyleId } from '../lib/settings';
-import { GROUP_CLASS, isInsideOurs, isOurs, MARK, safeMatches, tagOf, winOf, WRAPPER_CLASS } from './filter';
+import { GROUP_CLASS, isOurs, MARK, safeMatches, tagOf, winOf, WRAPPER_CLASS } from './filter';
 import type { Paragraph } from './types';
 import { INLINE_LEVEL_DISPLAYS, textCarrier } from './walk';
-
-export { isInsideOurs, isOurs, MARK, WRAPPER_CLASS };
 
 // Translation typography matches the original: all text properties inherit; no dimming or
 // weight resets. Decorative themes are opt-in.

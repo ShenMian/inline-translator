@@ -121,11 +121,6 @@ export function serializeRun(
   return { rich: rich.trim(), text: text.trim(), tokens };
 }
 
-/** Plain-text mode (Edge etc.): strip wrap pseudo tags, keep atomic placeholders. */
-export function richToPlain(rich: string): string {
-  return rich.replace(/<\/?t\d+>/g, '');
-}
-
 const ENTITIES: Record<string, string> = {
   amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: '\u00a0',
 };
