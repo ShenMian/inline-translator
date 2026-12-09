@@ -3,6 +3,9 @@
   "private": true,
   "version": "0.0.7",
   "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
   "description": "A lean inline web page translator",
   "scripts": {
     "dev": "wxt",
@@ -12,6 +15,7 @@
     "zip": "wxt zip",
     "zip:firefox": "wxt zip --browser firefox",
     "typecheck": "tsc --noEmit",
+    "test": "node tests/test_filter.ts && node tests/test_services.ts && node tests/test_lang.ts",
     "postinstall": "wxt prepare"
   },
   "dependencies": {
