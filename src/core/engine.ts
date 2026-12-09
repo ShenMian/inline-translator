@@ -3,27 +3,17 @@ import { isSameLang } from '../lib/lang';
 import { joinSelectors, matchRules, type EffectiveRule } from '../lib/rules';
 import type { Settings } from '../lib/settings';
 import { BUILTIN_RULES } from '../rules/builtin';
-import { getService, ServiceError, type TranslateService } from '../services';
+import { getService, type TranslateService } from '../services';
 import { isBlockedByAncestor, isGroup, isInsideOurs, isOurs } from './filter';
 import { Mutations } from './mutations';
 import { Watcher } from './observe';
-import { measureLines, removePending, removeWrapper, renderPending, renderPendingSkeleton, renderTranslation } from './render';
-import { restore } from './serialize';
-import { captureScrollAnchor, restoreScrollAnchor } from './scroll';
+import { Pipeline } from './pipeline';
+import { removePending, removeWrapper, renderTranslation } from './render';
 import { Roots } from './roots';
+import { restore } from './serialize';
 import type { Paragraph, Root, WalkContext } from './types';
 import { Viewport } from './viewport';
 import { extractParagraphs, isBlock } from './walk';
-
-const BATCH_ITEMS = 8;
-const BATCH_CHARS = 3500;
-const BATCH_DELAY = 300;
-const BATCH_MAX_WAIT = 1200;
-const MAX_INFLIGHT = 2;
-const MAX_ATTEMPTS = 3;
-const RETRY_BASE_DELAY = 1200;
-/** Cap DOM work per frame so a cache-warm rescan never blocks input for long. */
-const RENDER_CHUNK = 80;
 
 /** Strip in-page #anchor fragments while preserving HashRouter routes (#/path, #!/path). */
 export function routeKey(url: string): string {
@@ -54,7 +44,8 @@ export class Engine {
 
   /** @internal Shared with the split-out modules through their Host interfaces. */
   settings: Settings;
-  private service: TranslateService;
+  /** @internal */
+  service: TranslateService;
   /** @internal */
   rule: EffectiveRule;
   /** @internal */
@@ -63,22 +54,10 @@ export class Engine {
   watcher: Watcher;
   private viewport: Viewport;
   private nodePara = new WeakMap<Node, Paragraph>();
-  private wrappers = new Set<Paragraph>();
+  /** @internal */
+  wrappers = new Set<Paragraph>();
   private roots: Roots;
-
-  private queue: Paragraph[] = [];
-  private queueChars = 0;
-  private flushTimer: ReturnType<typeof setTimeout> | null = null;
-  private firstQueuedAt = 0;
-  private inflight = 0;
-  private inflightCtrls = new Set<AbortController>();
-
-  private attempts = new WeakMap<Paragraph, number>();
-  private failed = new Set<Paragraph>();
-  private retryTimers = new Set<ReturnType<typeof setTimeout>>();
-  private retryScheduled = 0;
-  private lastError = '';
-  private lastErrorRetryable = true;
+  private pipeline: Pipeline;
 
   private mutations: Mutations;
   private shadowTimer: ReturnType<typeof setTimeout> | null = null;
@@ -86,19 +65,14 @@ export class Engine {
   private lastRoute = routeKey(location.href);
   private destroyed = false;
 
-  /** Pending DOM writes, coalesced into one animation frame (map dedupes repeat results). */
-  private renderQueue = new Map<Paragraph, string>();
-  private frameCancel: (() => void) | null = null;
-  /** Skeleton indicators waiting for their batched geometry read + insert. */
-  private pendingQueue = new Set<Paragraph>();
-
   constructor(settings: Settings) {
     this.settings = settings;
     this.service = getService(settings);
     this.rule = matchRules(location.href, [...BUILTIN_RULES, ...settings.customRules]);
     this.base = this.baseFor(this.rule);
     this.mutations = new Mutations(this);
-    this.viewport = new Viewport(this);
+    this.pipeline = new Pipeline(this);
+    this.viewport = new Viewport(this.pipeline);
     this.roots = new Roots(this);
     this.watcher = new Watcher(
       (containers, textMutated) => this.mutations.onMutations(containers, textMutated),
@@ -170,23 +144,7 @@ export class Engine {
     if (this.shadowTimer) clearTimeout(this.shadowTimer);
     this.shadowTimer = null;
     this.roots.stop();
-    this.queue = [];
-    this.queueChars = 0;
-    if (this.flushTimer) clearTimeout(this.flushTimer);
-    this.flushTimer = null;
-    for (const t of this.retryTimers) clearTimeout(t);
-    this.retryTimers.clear();
-    this.retryScheduled = 0;
-    for (const c of this.inflightCtrls) c.abort();
-    this.inflightCtrls.clear();
-    this.failed.clear();
-    this.attempts = new WeakMap();
-    this.lastError = '';
-    this.lastErrorRetryable = true;
-    this.frameCancel?.();
-    this.frameCancel = null;
-    this.renderQueue.clear();
-    this.pendingQueue.clear();
+    this.pipeline.stop();
     this.emitStatus();
   }
 
@@ -255,7 +213,7 @@ export class Engine {
       for (const i of missIdx) {
         const p = ps[i]!;
         for (const n of p.nodes) this.nodePara.set(n, p);
-        this.showPending(p);
+        this.pipeline.showPending(p);
         this.wrappers.add(p);
       }
       try {
@@ -276,7 +234,7 @@ export class Engine {
       } finally {
         for (const i of missIdx) {
           removePending(ps[i]!);
-          this.pendingQueue.delete(ps[i]!);
+          this.pipeline.dropPending(ps[i]!);
         }
       }
     }
@@ -294,30 +252,16 @@ export class Engine {
   }
 
   status(): EngineStatus {
-    return {
-      active: this.active,
-      busy: this.queue.length > 0 || this.inflight > 0 || this.retryScheduled > 0,
-      failed: this.failed.size,
-      error: this.lastError,
-      errorRetryable: this.lastErrorRetryable,
-    };
+    return { active: this.active, ...this.pipeline.status() };
   }
 
   /** Re-enqueue paragraphs that exhausted their automatic retries (manual recovery). */
   retryFailed(): void {
-    if (!this.active) return;
-    const list = Array.from(this.failed);
-    this.failed.clear();
-    this.lastError = '';
-    this.lastErrorRetryable = true;
-    for (const p of list) {
-      this.attempts.delete(p);
-      if (p.anchor.isConnected && this.isCurrent(p)) this.enqueue(p);
-    }
-    this.emitStatus();
+    this.pipeline.retryFailed();
   }
 
-  private emitStatus(): void {
+  /** @internal The pipeline reports state changes through this. */
+  emitStatus(): void {
     this.onStatus?.(this.status());
   }
 
@@ -354,7 +298,7 @@ export class Engine {
       for (const p of this.wrappers) {
         if (!p.pending) continue;
         removePending(p);
-        this.showPending(p);
+        this.pipeline.showPending(p);
       }
     }
   }
@@ -427,259 +371,7 @@ export class Engine {
       }
     }
     for (const n of p.nodes) this.nodePara.set(n, p);
-    if (immediate || !this.viewport.observe(p, ctx)) this.enqueue(p);
-  }
-
-  // ---------- batch translation ----------
-
-  /** @internal Called by the viewport observers when a paragraph approaches the viewport. */
-  enqueue(p: Paragraph): void {
-    if (!this.active || !this.isCurrent(p)) return;
-    const key = cacheKey(this.service.id, this.settings.targetLang, p.rich);
-    const cached = cacheGet(key);
-    if (cached !== undefined) {
-      this.scheduleRender(p, cached);
-      return;
-    }
-    this.queue.push(p);
-    this.queueChars += p.rich.length;
-    this.showPending(p);
-    this.wrappers.add(p);
-    if (this.queue.length === 1 && this.inflight === 0) this.emitStatus();
-    if (!this.firstQueuedAt) this.firstQueuedAt = Date.now();
-    if (this.queue.length >= BATCH_ITEMS || this.queueChars >= BATCH_CHARS || Date.now() - this.firstQueuedAt >= BATCH_MAX_WAIT) {
-      this.flush();
-    } else if (!this.flushTimer) {
-      this.flushTimer = setTimeout(() => this.flush(), BATCH_DELAY);
-    }
-  }
-
-  private showPending(p: Paragraph): void {
-    if (this.settings.pending === 'skeleton') {
-      this.pendingQueue.add(p);
-      this.scheduleRenderFlush();
-    } else {
-      renderPending(p);
-    }
-  }
-
-  /** Skeleton geometry forces layout: batch all reads, then all writes, once per frame. */
-  private takePendings(): Paragraph[] {
-    const list: Paragraph[] = [];
-    for (const p of Array.from(this.pendingQueue)) {
-      if (!this.isCurrent(p) || !p.anchor.isConnected || p.wrapper || p.pending) {
-        this.pendingQueue.delete(p);
-        continue;
-      }
-      list.push(p);
-      if (list.length >= RENDER_CHUNK) break;
-    }
-    for (const p of list) this.pendingQueue.delete(p);
-    return list;
-  }
-
-  private renderPendings(list: Paragraph[]): void {
-    const measured = list.map((p) => [p, measureLines(p.nodes, p.anchor)] as const);
-    for (const [p, lines] of measured) {
-      // Unmeasurable source (hidden mid-flight): the ring needs no geometry
-      if (lines.length) renderPendingSkeleton(p, lines, this.base.blockSel, this.base.inlineSel);
-      else renderPending(p);
-      this.wrappers.add(p);
-    }
-  }
-
-  private flushPendings(): void {
-    if (!this.pendingQueue.size) return;
-    this.renderPendings(this.takePendings());
-    if (this.pendingQueue.size) this.scheduleRenderFlush();
-  }
-
-  private flush(): void {
-    if (this.flushTimer) clearTimeout(this.flushTimer);
-    this.flushTimer = null;
-    if (!this.queue.length) {
-      this.firstQueuedAt = 0;
-      return;
-    }
-    while (this.queue.length && this.inflight < MAX_INFLIGHT) {
-      let take = 0;
-      let chars = 0;
-      while (take < this.queue.length && take < BATCH_ITEMS) {
-        const len = this.queue[take]!.rich.length;
-        if (take > 0 && chars + len > BATCH_CHARS) break;
-        chars += len;
-        take++;
-      }
-      const batch = this.queue.splice(0, take);
-      this.queueChars = Math.max(0, this.queueChars - chars);
-      if (!this.queue.length) this.firstQueuedAt = 0;
-      this.dispatchBatch(batch);
-    }
-  }
-
-  private dispatchBatch(batch: Paragraph[]): void {
-    this.inflight++;
-    const ctrl = new AbortController();
-    this.inflightCtrls.add(ctrl);
-    const to = this.settings.targetLang;
-    const serviceId = this.service.id;
-    this.service
-      .translate(batch.map((p) => p.rich), to, ctrl.signal)
-      .then((results) => {
-        results.forEach((tr, i) => {
-          const p = batch[i];
-          if (!p) return;
-          // Empty result = this unit failed while its siblings may have succeeded; retry it alone
-          if (!tr) {
-            this.lastError = 'Translation service returned an empty result.';
-            this.lastErrorRetryable = true;
-            this.handleItemFailure(p, true);
-            return;
-          }
-          cacheSet(cacheKey(serviceId, to, p.rich), tr);
-          this.scheduleRender(p, tr);
-        });
-        // A short response leaves the tail unaddressed; retry those units instead of dropping them
-        for (let i = results.length; i < batch.length; i++) {
-          this.lastError = 'Translation service returned fewer results than requested.';
-          this.lastErrorRetryable = true;
-          this.handleItemFailure(batch[i]!, true);
-        }
-      })
-      .catch((e) => {
-        // Aborts come from stop(): no user-visible failure to report
-        if (ctrl.signal.aborted) return;
-        const retryable = e instanceof ServiceError ? e.retryable : true;
-        const retryAfterMs = e instanceof ServiceError ? e.retryAfterMs : undefined;
-        this.lastError = e instanceof Error ? e.message : String(e);
-        this.lastErrorRetryable = retryable;
-        console.warn('[ilt] translate failed:', e);
-        for (const p of batch) this.handleItemFailure(p, retryable, retryAfterMs);
-      })
-      .finally(() => {
-        this.inflight--;
-        this.inflightCtrls.delete(ctrl);
-        if (this.active && this.queue.length) this.flush();
-        this.emitStatus();
-      });
-  }
-
-  /** Bounded exponential-backoff retry for a failed unit; mark it failed once attempts run out. */
-  private handleItemFailure(p: Paragraph, retryable: boolean, retryAfterMs?: number): void {
-    if (!this.active || !this.isCurrent(p)) return;
-    const n = (this.attempts.get(p) ?? 0) + 1;
-    this.attempts.set(p, n);
-    if (retryable && n < MAX_ATTEMPTS) {
-      this.retryScheduled++;
-      // Honor the server's Retry-After cooldown, but never retry sooner than our own backoff
-      const delay = Math.max(retryAfterMs ?? 0, RETRY_BASE_DELAY * 2 ** (n - 1));
-      const t = setTimeout(() => {
-        this.retryTimers.delete(t);
-        this.retryScheduled--;
-        if (this.active && this.isCurrent(p)) this.enqueue(p);
-        this.emitStatus();
-      }, delay);
-      this.retryTimers.add(t);
-    } else {
-      removePending(p);
-      this.failed.add(p);
-    }
-    this.emitStatus();
-  }
-
-  private failResult(p: Paragraph, message: string): void {
-    this.lastError = message;
-    this.lastErrorRetryable = false;
-    this.failed.add(p);
-    this.attempts.delete(p);
-    this.emitStatus();
-  }
-
-  private applyResult(p: Paragraph, tr: string): void {
-    if (!this.active || !p.anchor.isConnected || !this.isCurrent(p)) return;
-    removePending(p);
-    let nodes: Node[];
-    try {
-      nodes = restore(tr, p.tokens);
-    } catch (error) {
-      this.failResult(p, `Could not restore translation: ${error instanceof Error ? error.message : String(error)}`);
-      return;
-    }
-    if (!nodes.length) {
-      this.failResult(p, 'Translation service returned no readable content.');
-      return;
-    }
-    // Skip redundant bilingual echoes when proper nouns / versions translate identically (e.g. "jQuery 4.1.0")
-    const norm = (s: string) => s.replace(/\s+/g, ' ').trim().toLowerCase();
-    const outText = norm(nodes.map((n) => n.textContent ?? '').join(''));
-    const srcText = norm(p.nodes.map((n) => n.textContent ?? '').join(''));
-    if (!outText || outText === srcText) {
-      this.failed.delete(p);
-      this.attempts.delete(p);
-      return;
-    }
-    try {
-      renderTranslation(p, nodes, this.settings.targetLang, this.base.blockSel, this.base.inlineSel);
-    } catch (error) {
-      removeWrapper(p);
-      this.failResult(p, `Could not display translation: ${error instanceof Error ? error.message : String(error)}`);
-      return;
-    }
-    this.wrappers.add(p);
-    this.failed.delete(p);
-    this.attempts.delete(p);
-  }
-
-  /**
-   * Coalesce DOM writes into animation frames. Inserting many translations one by one forces a
-   * layout per unit and makes the page crawl; batching also lets us measure how far the content
-   * moved and correct the scroll position once per frame.
-   */
-  private scheduleRender(p: Paragraph, tr: string): void {
-    this.renderQueue.set(p, tr);
-    this.scheduleRenderFlush();
-  }
-
-  private flushRenders(): void {
-    // Spot translation runs while the engine is inactive: its indicators must flush too
-    if (!this.active) {
-      this.flushPendings();
-      this.renderQueue.clear();
-      return;
-    }
-    const chunk: [Paragraph, string][] = [];
-    for (const entry of this.renderQueue) {
-      chunk.push(entry);
-      if (chunk.length >= RENDER_CHUNK) break;
-    }
-    for (const [p] of chunk) this.renderQueue.delete(p);
-    const pend = this.takePendings();
-
-    // Sample the anchor BEFORE any write: the synchronous skeleton reservation and the async
-    // translation settle must be compensated together in this frame, else the reservation
-    // itself becomes an uncorrected reader jump.
-    const anchor = captureScrollAnchor([...chunk.map(([p]) => p), ...pend]);
-    // Read before the writes: restoring + inserting invalidates layout anyway
-    this.renderPendings(pend);
-    for (const [p, tr] of chunk) this.applyResult(p, tr);
-    if (anchor) restoreScrollAnchor(anchor);
-    if (this.renderQueue.size || this.pendingQueue.size) this.scheduleRenderFlush();
-  }
-
-  private scheduleRenderFlush(): void {
-    if (this.frameCancel) return;
-    const run = () => {
-      this.frameCancel = null;
-      this.flushRenders();
-    };
-    // rAF is paused in background tabs; fall back to a timer so popup-triggered runs still render
-    if (document.hidden) {
-      const t = setTimeout(run, 16);
-      this.frameCancel = () => clearTimeout(t);
-    } else {
-      const id = requestAnimationFrame(run);
-      this.frameCancel = () => cancelAnimationFrame(id);
-    }
+    if (immediate || !this.viewport.observe(p, ctx)) this.pipeline.enqueue(p);
   }
 
   // ---------- dynamic rescan ----------
@@ -728,13 +420,6 @@ export class Engine {
         this.wrappers.delete(p);
       }
     }
-    let pruned = false;
-    for (const p of this.failed) {
-      if (!p.anchor.isConnected) {
-        this.failed.delete(p);
-        pruned = true;
-      }
-    }
-    if (pruned) this.emitStatus();
+    if (this.pipeline.pruneDisconnected()) this.emitStatus();
   }
 }
