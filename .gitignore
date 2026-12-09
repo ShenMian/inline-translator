@@ -2,6 +2,8 @@ node_modules/
 .wxt/
 .output/
 dist/
+dist-sources/
+.env.submit
 *.zip
 *.log
 .research/

@@ -138,21 +138,32 @@ jobs:
           VERSION: ${{ needs.meta.outputs.version }}
         run: |
           set -euo pipefail
-          mkdir -p dist
+          mkdir -p dist dist-sources
           chrome=$(find .output -maxdepth 1 -name '*-chrome.zip' | head -1)
           firefox=$(find .output -maxdepth 1 -name '*-firefox.zip' | head -1)
-          if [[ -z "$chrome" || -z "$firefox" ]]; then
+          sources=$(find .output -maxdepth 1 -name '*-sources.zip' | head -1)
+          if [[ -z "$chrome" || -z "$firefox" || -z "$sources" ]]; then
             echo "extension zips not found" >&2
             exit 1
           fi
           cp "$chrome" "dist/inline-translator-v${VERSION}-chrome.zip"
           cp "$firefox" "dist/inline-translator-v${VERSION}-firefox.xpi"
+          # AMO requires the unminified sources for listed builds
+          cp "$sources" "dist-sources/inline-translator-v${VERSION}-sources.zip"
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v7
         with:
           name: inline-translator-packages
           path: dist/*
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload Firefox sources
+        uses: actions/upload-artifact@v7
+        with:
+          name: inline-translator-sources
+          path: dist-sources/*
           if-no-files-found: error
           retention-days: 7
 
@@ -185,9 +196,8 @@ jobs:
       - name: Download build artifacts
         uses: actions/download-artifact@v8
         with:
-          pattern: inline-translator-*
+          name: inline-translator-packages
           path: dist
-          merge-multiple: true
 
       - name: Publish GitHub release
         env:
@@ -206,3 +216,63 @@ jobs:
             gh release create "$TAG" "${assets[@]}" \
               --title "$VERSION Release" --notes-file release-notes.md --verify-tag
           fi
+
+  publish:
+    name: Submit to stores
+    needs: [meta, build]
+    if: needs.meta.outputs.tag != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.meta.outputs.ref }}
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Download build artifacts
+        uses: actions/download-artifact@v8
+        with:
+          name: inline-translator-packages
+          path: dist
+
+      - name: Download Firefox sources
+        uses: actions/download-artifact@v8
+        with:
+          name: inline-translator-sources
+          path: dist-sources
+
+      - name: Submit Edge and Firefox
+        shell: bash
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+          EDGE_CLIENT_ID: ${{ secrets.EDGE_CLIENT_ID }}
+          EDGE_API_KEY: ${{ secrets.EDGE_API_KEY }}
+          EDGE_PRODUCT_ID: ${{ secrets.EDGE_PRODUCT_ID }}
+          FIREFOX_JWT_ISSUER: ${{ secrets.FIREFOX_JWT_ISSUER }}
+          FIREFOX_JWT_SECRET: ${{ secrets.FIREFOX_JWT_SECRET }}
+          FIREFOX_EXTENSION_ID: inline-translator@translator
+        run: |
+          set -euo pipefail
+
+          for name in EDGE_CLIENT_ID EDGE_API_KEY EDGE_PRODUCT_ID FIREFOX_JWT_ISSUER FIREFOX_JWT_SECRET; do
+            if [[ -z "${!name:-}" ]]; then
+              echo "::error::missing secret $name"
+              exit 1
+            fi
+          done
+
+          npx publish-extension \
+            --edge-zip "dist/inline-translator-v${VERSION}-chrome.zip" \
+            --firefox-zip "dist/inline-translator-v${VERSION}-firefox.xpi" \
+            --firefox-sources-zip "dist-sources/inline-translator-v${VERSION}-sources.zip"
