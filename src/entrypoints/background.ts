@@ -62,7 +62,7 @@ async function toggleTab(tabId: number): Promise<ToggleResponse> {
       await browser.tabs.sendMessage(tabId, { type: 'set-active', active: !poll.anyActive });
       return { ok: true };
     } catch {
-      return { ok: false, error: 'Inline Translator is not available on this page. Try a regular web page.' };
+      return { ok: false, error: 'Inline Translator is unavailable here. Refresh the page or try a regular web page.' };
     }
   } finally {
     pendingPolls.delete(token);

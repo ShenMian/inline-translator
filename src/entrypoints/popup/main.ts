@@ -90,7 +90,7 @@ async function refreshState(): Promise<void> {
       failed = 0;
       lastError = '';
       errorRetryable = true;
-      pageError = 'Inline Translator is not available on this page. Try a regular web page.';
+      pageError = 'Inline Translator is unavailable here. Refresh the page or try a regular web page.';
     }
   }
   renderToggle();
