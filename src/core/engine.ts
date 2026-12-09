@@ -121,6 +121,11 @@ export class Engine {
     };
   }
 
+  /** @internal Whether `p` is still the live paragraph for its anchor (a rescan may have replaced it). */
+  isCurrent(p: Paragraph): boolean {
+    return this.nodePara.get(p.anchor) === p;
+  }
+
   private freshCtx(): WalkContext {
     return {
       ...this.base,
@@ -346,7 +351,7 @@ export class Engine {
     this.lastErrorRetryable = true;
     for (const p of list) {
       this.attempts.delete(p);
-      if (p.anchor.isConnected && this.nodePara.get(p.anchor) === p) this.enqueue(p);
+      if (p.anchor.isConnected && this.isCurrent(p)) this.enqueue(p);
     }
     this.emitStatus();
   }
@@ -588,7 +593,7 @@ export class Engine {
   // ---------- batch translation ----------
 
   private enqueue(p: Paragraph): void {
-    if (!this.active || this.nodePara.get(p.anchor) !== p) return;
+    if (!this.active || !this.isCurrent(p)) return;
     const key = cacheKey(this.service.id, this.settings.targetLang, p.rich);
     const cached = cacheGet(key);
     if (cached !== undefined) {
@@ -621,7 +626,7 @@ export class Engine {
   private takePendings(): Paragraph[] {
     const list: Paragraph[] = [];
     for (const p of Array.from(this.pendingQueue)) {
-      if (this.nodePara.get(p.anchor) !== p || !p.anchor.isConnected || p.wrapper || p.pending) {
+      if (!this.isCurrent(p) || !p.anchor.isConnected || p.wrapper || p.pending) {
         this.pendingQueue.delete(p);
         continue;
       }
@@ -720,7 +725,7 @@ export class Engine {
 
   /** Bounded exponential-backoff retry for a failed unit; mark it failed once attempts run out. */
   private handleItemFailure(p: Paragraph, retryable: boolean, retryAfterMs?: number): void {
-    if (!this.active || this.nodePara.get(p.anchor) !== p) return;
+    if (!this.active || !this.isCurrent(p)) return;
     const n = (this.attempts.get(p) ?? 0) + 1;
     this.attempts.set(p, n);
     if (retryable && n < MAX_ATTEMPTS) {
@@ -730,7 +735,7 @@ export class Engine {
       const t = setTimeout(() => {
         this.retryTimers.delete(t);
         this.retryScheduled--;
-        if (this.active && this.nodePara.get(p.anchor) === p) this.enqueue(p);
+        if (this.active && this.isCurrent(p)) this.enqueue(p);
         this.emitStatus();
       }, delay);
       this.retryTimers.add(t);
@@ -750,7 +755,7 @@ export class Engine {
   }
 
   private applyResult(p: Paragraph, tr: string): void {
-    if (!this.active || !p.anchor.isConnected || this.nodePara.get(p.anchor) !== p) return;
+    if (!this.active || !p.anchor.isConnected || !this.isCurrent(p)) return;
     removePending(p);
     let nodes: Node[];
     try {
