@@ -85,6 +85,10 @@ Second line of a multi-line social post.</div>
   <button id="flex-btn" style="display:inline-flex"><span>Open the advanced settings panel!</span></button>
 </div>
 <div id="dynamic"></div>
+<div id="clip-row" style="display:flex;justify-content:space-between;border:1px solid #ccc;padding:2px 8px">
+  <a id="clip-anchor" href="#" style="display:block"><span id="clip-label" style="display:block;overflow:hidden"><span id="clip-inner">Clip label</span></span></a>
+  <span id="clip-tail">Open</span>
+</div>
 <div id="shell"><header>Shell header</header><span id="stray">Stray top-level UI text must not translate.</span><p id="shell-p">Nested content inside shell still translates.</p></div>
 <p id="long"></p>
 <script>
@@ -104,6 +108,24 @@ Second line of a multi-line social post.</div>
   document.getElementById('mutate-btn').addEventListener('click', () => {
     document.getElementById('p1').firstChild.nodeValue = 'Changed hello ';
   });
+  // Imitate InstUI TruncateText: a measured box that re-renders its text when its width changes.
+  window.__clipRerenders = 0;
+  const clipLabel = document.getElementById('clip-label');
+  const clipText = clipLabel.textContent;
+  clipLabel.dataset.lastWidth = String(clipLabel.getBoundingClientRect().width);
+  new ResizeObserver((entries) => {
+    requestAnimationFrame(() => {
+      for (const entry of entries) {
+        const width = entry.contentRect.width;
+        if (entry.target.dataset.lastWidth === String(width)) continue;
+        entry.target.dataset.lastWidth = String(width);
+        window.__clipRerenders++;
+        const next = document.createElement('span');
+        next.textContent = clipText;
+        entry.target.replaceChildren(next);
+      }
+    });
+  }).observe(clipLabel);
 </script>
 </body>
 </html>

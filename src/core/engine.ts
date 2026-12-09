@@ -54,6 +54,8 @@ export class Engine {
   watcher: Watcher;
   private viewport: Viewport;
   private nodePara = new WeakMap<Node, Paragraph>();
+  /** Last paragraph registered per root; clipped roots use it to survive host re-renders. */
+  private rootPara = new WeakMap<Element, Paragraph>();
   /** @internal */
   wrappers = new Set<Paragraph>();
   private roots: Roots;
@@ -136,6 +138,7 @@ export class Engine {
     for (const p of this.wrappers) removeWrapper(p);
     this.wrappers.clear();
     this.nodePara = new WeakMap();
+    this.rootPara = new WeakMap();
     this.viewport.stop();
     this.mutations.stop();
     this.watcher.disconnect();
@@ -163,6 +166,7 @@ export class Engine {
       if (p.wrapper?.contains(el)) {
         removeWrapper(p);
         this.wrappers.delete(p);
+        if (this.rootPara.get(p.root) === p) this.rootPara.delete(p.root);
         for (const n of p.nodes) if (this.nodePara.get(n) === p) this.nodePara.delete(n);
         return;
       }
@@ -180,6 +184,7 @@ export class Engine {
       for (const p of existing) {
         removeWrapper(p);
         this.wrappers.delete(p);
+        if (this.rootPara.get(p.root) === p) this.rootPara.delete(p.root);
         for (const n of p.nodes) if (this.nodePara.get(n) === p) this.nodePara.delete(n);
       }
       return;
@@ -341,13 +346,24 @@ export class Engine {
     this.roots.discoverSubRoots(root);
   }
 
+  private adopt(prev: Paragraph, p: Paragraph): void {
+    for (const n of p.nodes) this.nodePara.set(n, prev);
+    prev.nodes = p.nodes;
+    prev.anchor = p.anchor;
+    this.rootPara.set(p.root, prev);
+  }
+
   private register(p: Paragraph, ctx: WalkContext, immediate = false): void {
     if (isSameLang(p.text, this.settings.targetLang)) return;
     const existing = this.nodePara.get(p.anchor);
     if (existing) {
-      if (existing.hash === p.hash && (existing.wrapper?.isConnected || existing.pending?.isConnected)) return;
+      if (existing.hash === p.hash && (existing.wrapper?.isConnected || existing.pending?.isConnected)) {
+        this.rootPara.set(p.root, existing);
+        return;
+      }
       removeWrapper(existing);
       this.wrappers.delete(existing);
+      if (this.rootPara.get(p.root) === existing) this.rootPara.delete(p.root);
     } else {
       // Pages append/replace inline nodes inside a run, which moves its anchor. Adopt the live
       // translation for the same source (keep its token snapshot, whose markers already match)
@@ -359,18 +375,32 @@ export class Engine {
       }
       const prev = prevs.size === 1 ? prevs.values().next().value : undefined;
       if (prev && prev.wrapper?.isConnected && prev.hash === p.hash) {
-        for (const n of p.nodes) this.nodePara.set(n, prev);
-        prev.nodes = p.nodes;
-        prev.anchor = p.anchor;
+        this.adopt(prev, p);
         return;
       }
       for (const t of prevs) {
         removeWrapper(t);
         this.wrappers.delete(t);
+        if (this.rootPara.get(p.root) === t) this.rootPara.delete(p.root);
         for (const n of t.nodes) if (this.nodePara.get(n) === t) this.nodePara.delete(n);
+      }
+      // A measured/clipped root can be re-rendered with brand-new text nodes while our wrapper
+      // (placed outside it) stays connected. Re-point that wrapper instead of removing and
+      // re-inserting it, whose width blip would re-arm the host's resize/truncate loop.
+      const rooted = this.rootPara.get(p.root);
+      if (rooted && rooted.wrapper?.isConnected && !p.root.contains(rooted.wrapper)) {
+        if (rooted.hash === p.hash) {
+          this.adopt(rooted, p);
+          return;
+        }
+        removeWrapper(rooted);
+        this.wrappers.delete(rooted);
+        if (this.rootPara.get(p.root) === rooted) this.rootPara.delete(p.root);
+        for (const n of rooted.nodes) if (this.nodePara.get(n) === rooted) this.nodePara.delete(n);
       }
     }
     for (const n of p.nodes) this.nodePara.set(n, p);
+    this.rootPara.set(p.root, p);
     if (immediate || !this.viewport.observe(p, ctx)) this.pipeline.enqueue(p);
   }
 
@@ -415,9 +445,11 @@ export class Engine {
   /** Remove orphan translations/spinners whose anchor is gone. */
   private cleanup(): void {
     for (const p of this.wrappers) {
-      if (!(p.wrapper ?? p.pending)?.isConnected || !p.anchor.isConnected) {
+      const external = !!p.wrapper && !p.root.contains(p.wrapper);
+      if (!(p.wrapper ?? p.pending)?.isConnected || !(p.anchor.isConnected || (external && p.root.isConnected))) {
         removeWrapper(p);
         this.wrappers.delete(p);
+        if (this.rootPara.get(p.root) === p) this.rootPara.delete(p.root);
       }
     }
     if (this.pipeline.pruneDisconnected()) this.emitStatus();

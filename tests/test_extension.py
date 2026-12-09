@@ -309,6 +309,40 @@ def run_fixture(page):
         "fixture: line-clamp unlocked while translated",
         page.eval_on_selector("#clamped-p", "el => el.hasAttribute('data-ilt-unclamp') && getComputedStyle(el).webkitLineClamp === 'none'"),
     )
+    clip = page.evaluate(
+        """() => {
+            const el = document.getElementById('clip-label');
+            const w = el.parentElement.querySelector(':scope > .ilt-t');
+            return {
+                inside: el.querySelectorAll('.ilt-t').length,
+                outside: !!w && w.previousElementSibling === el,
+                text: w ? w.textContent : '',
+                rerenders: window.__clipRerenders,
+            };
+        }"""
+    )
+    check(
+        "fixture: clipped measured box keeps the translation outside",
+        clip["inside"] == 0 and clip["outside"] and len(clip["text"]) > 0,
+        str(clip),
+    )
+    time.sleep(2.5)
+    clip_after = page.evaluate(
+        """() => {
+            const el = document.getElementById('clip-label');
+            const w = el.parentElement.querySelector(':scope > .ilt-t');
+            return {
+                inside: el.querySelectorAll('.ilt-t').length,
+                outside: !!w && w.previousElementSibling === el,
+                rerenders: window.__clipRerenders,
+            };
+        }"""
+    )
+    check(
+        "fixture: measured box rerender does not restart translation churn",
+        clip_after["inside"] == 0 and clip_after["outside"] and clip_after["rerenders"] - clip["rerenders"] <= 1,
+        f"{clip} -> {clip_after}",
+    )
     check(
         "fixture: pre-wrap preserves whitespace mode",
         page.eval_on_selector("#prewrap-div", "el => { const w = el.querySelector('.ilt-t'); return !!w && getComputedStyle(w).whiteSpace === 'pre-wrap'; }"),

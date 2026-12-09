@@ -114,6 +114,8 @@ const FLEX_DISPLAYS = new Set([
   'flex', 'inline-flex', 'grid', 'inline-grid',
   'table-row', 'table-row-group', 'table-header-group', 'table-footer-group',
 ]);
+/** Overflow values that clip content: translating inside such a box feeds its resize/measure loop. */
+const CLIP_OVERFLOWS = new Set(['hidden', 'clip']);
 const INLINE_UI_SEL =
   'button,label,summary,legend,option,[role="button"],[role="tab"],[role="menuitem"],[role="option"],[role="switch"]';
 /** Dedicated prose paragraphs always stack on a new line so short dialogue/CJK lines keep even rhythm. */
@@ -208,22 +210,51 @@ function needsSlotGroup(p: Paragraph, parent: Node): parent is Element {
   return false;
 }
 
-/** Create the pending placeholder and insert it right after the anchor, or null when one is already
- *  in place. `build` fills the element before insertion, so observers see one populated insert
- *  instead of an empty node followed by appends. */
-function mountPending(p: Paragraph, className: string, build?: (el: HTMLElement) => void): HTMLElement | null {
-  if (p.pending?.isConnected) return null;
+/** Clipped paragraph boxes (InstUI TruncateText, CSS ellipsis) are measured by the host and
+ *  re-rendered when our node changes their width. Keep the insertion outside such a box so the
+ *  host cannot drop our node and the translation does not feed a resize loop. */
+function insertionSpot(p: Paragraph): { parent: Node; after: Node } | null {
   const parent = p.anchor.parentNode;
   if (!parent) return null;
-  if (isPendingEl(p.anchor.nextSibling)) return null;
-  const doc = parent.ownerDocument ?? document;
+  const root = p.root;
+  const parentEl = root.parentElement;
+  if (
+    parentEl &&
+    root !== root.ownerDocument?.body &&
+    root !== root.ownerDocument?.documentElement &&
+    !FLEX_DISPLAYS.has(winOf(parentEl).getComputedStyle(parentEl).display)
+  ) {
+    const cs = winOf(root).getComputedStyle(root);
+    if (CLIP_OVERFLOWS.has(cs.overflowX) || CLIP_OVERFLOWS.has(cs.overflowY) || cs.textOverflow === 'ellipsis') {
+      return { parent: parentEl, after: root };
+    }
+  }
+  return { parent, after: p.anchor };
+}
+
+/** Whether the translation lands outside `p.root` (clipped/measured host) rather than after the
+ *  anchor. Such hosts re-render on width changes, so an in-flow pending indicator must be skipped. */
+export function hasExternalSpot(p: Paragraph): boolean {
+  const spot = insertionSpot(p);
+  return !!spot && spot.after !== p.anchor;
+}
+
+/** Create the pending placeholder and insert it at the translation spot, or null when one is
+ *  already in place. `build` fills the element before insertion, so observers see one populated
+ *  insert instead of an empty node followed by appends. */
+function mountPending(p: Paragraph, className: string, build?: (el: HTMLElement) => void): HTMLElement | null {
+  if (p.pending?.isConnected) return null;
+  const spot = insertionSpot(p);
+  if (!spot) return null;
+  if (isPendingEl(spot.after.nextSibling)) return null;
+  const doc = spot.parent.ownerDocument ?? document;
   const el = doc.createElement('font');
   el.className = className;
   el.setAttribute('translate', 'no');
   el.setAttribute('aria-hidden', 'true');
   (el as unknown as Record<string, unknown>)[MARK] = true;
   build?.(el);
-  parent.insertBefore(el, p.anchor.nextSibling);
+  spot.parent.insertBefore(el, spot.after.nextSibling);
   p.pending = el;
   return el;
 }
@@ -296,8 +327,9 @@ export function removePending(p: Paragraph): void {
 
 export function renderTranslation(p: Paragraph, nodes: Node[], lang: string, blockSel = '', inlineSel = ''): void {
   removeWrapper(p);
-  const parent = p.anchor.parentNode;
-  if (!parent) return;
+  const spot = insertionSpot(p);
+  if (!spot) return;
+  const { parent, after } = spot;
   const doc = parent.ownerDocument ?? document;
   // Use <font> rather than <span> so host CSS rules like `a > span` or `.btn > span` never match us
   const w = doc.createElement('font');
@@ -338,7 +370,7 @@ export function renderTranslation(p: Paragraph, nodes: Node[], lang: string, blo
     }
   }
   unclampAncestors(p);
-  if (inline && needsSlotGroup(p, parent)) {
+  if (after === p.anchor && inline && needsSlotGroup(p, parent)) {
     const g = doc.createElement('font');
     g.className = GROUP_CLASS;
     parent.insertBefore(g, p.nodes[0]!);
@@ -346,7 +378,7 @@ export function renderTranslation(p: Paragraph, nodes: Node[], lang: string, blo
     g.appendChild(w);
     p.group = g;
   } else {
-    parent.insertBefore(w, p.anchor.nextSibling);
+    parent.insertBefore(w, after.nextSibling);
   }
   p.wrapper = w;
 }

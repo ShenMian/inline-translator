@@ -1,7 +1,7 @@
 import { cacheGet, cacheKey, cacheSet } from '../lib/cache';
 import type { Settings } from '../lib/settings';
 import { ServiceError, type TranslateService } from '../services';
-import { measureLines, removePending, removeWrapper, renderPending, renderPendingSkeleton, renderTranslation } from './render';
+import { hasExternalSpot, measureLines, removePending, removeWrapper, renderPending, renderPendingSkeleton, renderTranslation } from './render';
 import { captureScrollAnchor, restoreScrollAnchor } from './scroll';
 import { restore } from './serialize';
 import type { Paragraph } from './types';
@@ -136,6 +136,9 @@ export class Pipeline {
   }
 
   showPending(p: Paragraph): void {
+    // A placeholder in the flow changes a clipped/measured host's width and re-arms the very
+    // re-render loop the external placement is avoiding; wait without an indicator instead.
+    if (hasExternalSpot(p)) return;
     if (this.host.settings.pending === 'skeleton') {
       this.pendingQueue.add(p);
       this.scheduleRenderFlush();
