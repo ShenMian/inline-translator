@@ -5,6 +5,7 @@ import type { Settings } from '../lib/settings';
 import { BUILTIN_RULES } from '../rules/builtin';
 import { getService, ServiceError, type TranslateService } from '../services';
 import { getShadow, isBlockedByAncestor, isGroup, isInsideOurs, isOurs, parentOrHost, styleOf, tagOf } from './filter';
+import { Mutations } from './mutations';
 import { Watcher } from './observe';
 import { injectStyles, measureLines, removePending, removeWrapper, renderPending, renderPendingSkeleton, renderTranslation } from './render';
 import { restore } from './serialize';
@@ -17,16 +18,10 @@ const BATCH_CHARS = 3500;
 const BATCH_DELAY = 300;
 const BATCH_MAX_WAIT = 1200;
 const MAX_INFLIGHT = 2;
-const RESCAN_DEBOUNCE = 150;
-const STREAM_WINDOW_MS = 1200;
-const STREAM_SETTLE_MS = 700;
-const TICKER_WINDOW_MS = 2000;
 const MAX_ATTEMPTS = 3;
 const RETRY_BASE_DELAY = 1200;
 /** Cap DOM work per frame so a cache-warm rescan never blocks input for long. */
 const RENDER_CHUNK = 80;
-/** Cap display:none reveal observations so huge tables/menus stay featherweight. */
-const MAX_HIDDEN_WATCH = 1500;
 
 /** Strip in-page #anchor fragments while preserving HashRouter routes (#/path, #!/path). */
 export function routeKey(url: string): string {
@@ -63,8 +58,6 @@ export class Engine {
   private io: IntersectionObserver | null = null;
   private scrollerIos = new Map<Element, IntersectionObserver>();
   private ioTargets = new Map<Element, Paragraph[]>();
-  private hiddenRo: ResizeObserver | null = null;
-  private observedHidden = new Set<Element>();
   private nodePara = new WeakMap<Node, Paragraph>();
   private wrappers = new Set<Paragraph>();
   private subRoots = new Set<Node>();
@@ -85,10 +78,7 @@ export class Engine {
   private lastError = '';
   private lastErrorRetryable = true;
 
-  private dirty = new Set<Element>();
-  private dirtyTimer: ReturnType<typeof setTimeout> | null = null;
-  private mutStats = new WeakMap<Element, { times: number[]; lastLen: number }>();
-  private streamTimers = new Map<Element, ReturnType<typeof setTimeout>>();
+  private mutations: Mutations;
   private shadowTimer: ReturnType<typeof setTimeout> | null = null;
   private navCleanup: (() => void) | null = null;
   private lastRoute = routeKey(location.href);
@@ -105,8 +95,9 @@ export class Engine {
     this.service = getService(settings);
     this.rule = matchRules(location.href, [...BUILTIN_RULES, ...settings.customRules]);
     this.base = this.baseFor(this.rule);
+    this.mutations = new Mutations(this);
     this.watcher = new Watcher(
-      (containers, textMutated) => this.onMutations(containers, textMutated),
+      (containers, textMutated) => this.mutations.onMutations(containers, textMutated),
       () => this.restart(),
     );
   }
@@ -133,15 +124,8 @@ export class Engine {
       styles: new WeakMap(),
       blockDesc: new WeakMap(),
       shell: new WeakMap(),
-      onHidden: (el) => this.watchHidden(el),
+      onHidden: (el) => this.mutations.watchHidden(el),
     };
-  }
-
-  private watchHidden(el: Element): void {
-    if (!this.hiddenRo || el.ownerDocument !== document) return;
-    if (this.observedHidden.has(el) || this.observedHidden.size >= MAX_HIDDEN_WATCH) return;
-    this.observedHidden.add(el);
-    this.hiddenRo.observe(el);
   }
 
   setActive(on: boolean): void {
@@ -158,20 +142,7 @@ export class Engine {
       rootMargin: '100% 0px 200% 0px',
       threshold: 0,
     });
-    if (typeof ResizeObserver === 'function') {
-      this.hiddenRo = new ResizeObserver((entries) => {
-        const revealed = new Set<Element>();
-        for (const e of entries) {
-          const r = e.contentRect;
-          if (r.width > 0 || r.height > 0 || e.target.getClientRects().length > 0) {
-            this.hiddenRo?.unobserve(e.target);
-            this.observedHidden.delete(e.target as Element);
-            revealed.add(e.target as Element);
-          }
-        }
-        if (revealed.size) this.scheduleRescan(revealed);
-      });
-    }
+    this.mutations.start();
     this.scanRoot(document.body);
     this.watcher.observe(document.body);
     this.watcher.observeDocument();
@@ -195,9 +166,7 @@ export class Engine {
     for (const sio of this.scrollerIos.values()) sio.disconnect();
     this.scrollerIos.clear();
     this.ioTargets.clear();
-    this.hiddenRo?.disconnect();
-    this.hiddenRo = null;
-    this.observedHidden.clear();
+    this.mutations.stop();
     this.watcher.disconnect();
     this.navCleanup?.();
     this.navCleanup = null;
@@ -211,8 +180,6 @@ export class Engine {
     this.flushTimer = null;
     for (const t of this.retryTimers) clearTimeout(t);
     this.retryTimers.clear();
-    for (const t of this.streamTimers.values()) clearTimeout(t);
-    this.streamTimers.clear();
     this.retryScheduled = 0;
     for (const c of this.inflightCtrls) c.abort();
     this.inflightCtrls.clear();
@@ -220,9 +187,6 @@ export class Engine {
     this.attempts = new WeakMap();
     this.lastError = '';
     this.lastErrorRetryable = true;
-    this.dirty.clear();
-    if (this.dirtyTimer) clearTimeout(this.dirtyTimer);
-    this.dirtyTimer = null;
     this.frameCancel?.();
     this.frameCancel = null;
     this.renderQueue.clear();
@@ -407,11 +371,11 @@ export class Engine {
     const onNav = () => {
       if (!this.active) return;
       if (routeKey(location.href) !== this.lastRoute && document.body) {
-        this.scheduleRescan(new Set([document.body]));
+        this.mutations.scheduleRescan(new Set([document.body]));
       }
     };
     const onPageShow = (e: PageTransitionEvent) => {
-      if (e.persisted && this.active && document.body) this.scheduleRescan(new Set([document.body]));
+      if (e.persisted && this.active && document.body) this.mutations.scheduleRescan(new Set([document.body]));
     };
     window.addEventListener('popstate', onNav);
     window.addEventListener('hashchange', onNav);
@@ -844,73 +808,8 @@ export class Engine {
 
   // ---------- dynamic rescan ----------
 
-  /** Measure own text length excluding our injected translation wrappers. */
-  private sourceTextLen(el: Element): number {
-    let total = (el.textContent ?? '').length;
-    for (const w of el.querySelectorAll('.ilt-t')) total -= (w.textContent ?? '').length;
-    return Math.max(0, total);
-  }
-
-  /** Filter streaming typewriter updates and ticking clocks/counters before scheduling rescans. */
-  private onMutations(containers: Set<Element>, textMutated: Set<Element>): void {
-    const now = Date.now();
-    const ready = new Set<Element>();
-    for (const el of containers) {
-      if (!textMutated.has(el)) {
-        if (!this.mutStats.has(el)) {
-          this.mutStats.set(el, { times: [now], lastLen: this.sourceTextLen(el) });
-        }
-        ready.add(el);
-        continue;
-      }
-      const len = this.sourceTextLen(el);
-      const prev = this.mutStats.get(el);
-      const times = prev ? prev.times.filter((t) => now - t <= TICKER_WINDOW_MS) : [];
-      const prevLen = prev?.lastLen ?? len;
-      times.push(now);
-      this.mutStats.set(el, { times, lastLen: len });
-
-      // Ticking short countdown / live badge (≥4 mutations in 2s with ~constant short length): skip churn
-      if (times.length >= 4 && len <= 20 && Math.abs(len - prevLen) <= 3) {
-        this.dirty.delete(el);
-        continue;
-      }
-      // Streaming AI / typewriter text (≥3 rapid growing updates in 1.2s): hold off until quiet
-      const recent = times.filter((t) => now - t <= STREAM_WINDOW_MS).length;
-      if (recent >= 3 && len > prevLen) {
-        this.dirty.delete(el);
-        const old = this.streamTimers.get(el);
-        if (old) clearTimeout(old);
-        this.streamTimers.set(
-          el,
-          setTimeout(() => {
-            this.streamTimers.delete(el);
-            if (this.active && el.isConnected) this.rescan(new Set([el]));
-          }, STREAM_SETTLE_MS),
-        );
-        continue;
-      }
-      ready.add(el);
-    }
-    if (ready.size) this.scheduleRescan(ready);
-  }
-
-  private scheduleRescan(containers: Set<Element>): void {
-    for (const c of containers) this.dirty.add(c);
-    if (this.dirtyTimer) return;
-    this.dirtyTimer = setTimeout(() => {
-      this.dirtyTimer = null;
-      const task = () => {
-        const set = new Set(this.dirty);
-        this.dirty.clear();
-        this.rescan(set);
-      };
-      if (typeof requestIdleCallback === 'function') requestIdleCallback(task, { timeout: 500 });
-      else setTimeout(task, 0);
-    }, RESCAN_DEBOUNCE);
-  }
-
-  private rescan(containers: Set<Element>): void {
+  /** @internal Used by the rescan scheduler. */
+  rescan(containers: Set<Element>): void {
     if (!this.active) return;
     const route = routeKey(location.href);
     if (route !== this.lastRoute) {
