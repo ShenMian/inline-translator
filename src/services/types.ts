@@ -5,13 +5,14 @@ export interface TranslateService {
 }
 
 export class ServiceError extends Error {
-  constructor(
-    message: string,
-    public retryable = false,
-    /** Server-requested cooldown (Retry-After), honored by the engine's retry backoff. */
-    public retryAfterMs?: number,
-  ) {
+  retryable: boolean;
+  /** Server-requested cooldown (Retry-After), honored by the engine's retry backoff. */
+  retryAfterMs?: number;
+
+  constructor(message: string, retryable = false, retryAfterMs?: number) {
     super(message);
+    this.retryable = retryable;
+    this.retryAfterMs = retryAfterMs;
   }
 }
 
@@ -22,6 +23,38 @@ export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 export class ShapeError extends ServiceError {
   constructor(message: string) {
     super(message, true);
+  }
+}
+
+/** Keep bisection in check: batches are ≤8 units, so three levels isolate a bad item without a request storm. */
+const MAX_SPLIT_DEPTH = 3;
+
+/**
+ * A malformed or truncated batch currently fails whole and would be retried unchanged. Splitting on
+ * shape errors narrows the blast radius: one awkward unit (or a truncated tail) no longer costs its
+ * siblings their translations. Halves settle independently, and a failed half becomes an empty slot
+ * the engine retries on its own. Anything else (service errors, aborts) propagates untouched.
+ */
+export async function splitOnShapeError(
+  ask: (list: string[]) => Promise<string[]>,
+  list: string[],
+  signal: AbortSignal | undefined,
+  depth = 0,
+): Promise<string[]> {
+  try {
+    return await ask(list);
+  } catch (e) {
+    if (!(e instanceof ShapeError) || list.length <= 1 || depth >= MAX_SPLIT_DEPTH || signal?.aborted) throw e;
+    const mid = Math.ceil(list.length / 2);
+    const [left, right] = await Promise.allSettled([
+      splitOnShapeError(ask, list.slice(0, mid), signal, depth + 1),
+      splitOnShapeError(ask, list.slice(mid), signal, depth + 1),
+    ]);
+    if (left.status === 'rejected' && right.status === 'rejected') throw left.reason;
+    const out = new Array<string>(list.length).fill('');
+    if (left.status === 'fulfilled') left.value.forEach((v, i) => (out[i] = v));
+    if (right.status === 'fulfilled') right.value.forEach((v, i) => (out[mid + i] = v));
+    return out;
   }
 }
 

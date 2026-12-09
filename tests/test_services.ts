@@ -1,5 +1,6 @@
 // Unit checks for translation service helpers (tag-safe splitting, Edge tag round-trip, OpenAI JSON parsing).
 import { decodeEdgeRich, encodeEdgeRich, parseOpenAIArray, splitLong } from '../src/services/codec.ts';
+import { ServiceError, ShapeError, splitOnShapeError } from '../src/services/types.ts';
 
 let pass = 0;
 let fail = 0;
@@ -60,6 +61,61 @@ check(
     JSON.stringify(parseOpenAIArray('{"1": "第一", "2": "第二"}', 2)) === '["第一","第二"]',
 );
 check('parseOpenAIArray rejects mismatched lengths', parseOpenAIArray('["only-one"]', 2) === null);
+
+// splitOnShapeError: one bad unit must not cost its siblings their translations
+let calls = 0;
+const badUnit = 'BAD';
+const askWithBadUnit = async (list: string[]): Promise<string[]> => {
+  calls++;
+  if (list.includes(badUnit)) throw new ShapeError('shape mismatch');
+  return list.map((s) => `T:${s}`);
+};
+const mixed = await splitOnShapeError(askWithBadUnit, ['a', 'b', badUnit, 'c'], undefined);
+check(
+  'splitOnShapeError keeps healthy units and blanks the failing half',
+  JSON.stringify(mixed) === JSON.stringify(['T:a', 'T:b', '', 'T:c']),
+  JSON.stringify(mixed),
+);
+check('splitOnShapeError splits only as deep as needed', calls === 5, `calls=${calls}`);
+
+calls = 0;
+const alwaysShape = async (list: string[]): Promise<string[]> => {
+  calls++;
+  throw new ShapeError('shape mismatch');
+};
+const capped = await splitOnShapeError(alwaysShape, ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'], undefined).then(
+  () => 'resolved',
+  (e: unknown) => (e instanceof ShapeError ? 'shape' : 'other'),
+);
+check('splitOnShapeError rethrows when both halves fail', capped === 'shape', capped);
+check('splitOnShapeError stops at the depth cap', calls === 15, `calls=${calls}`);
+
+calls = 0;
+const serviceFailure = async (): Promise<string[]> => {
+  calls++;
+  throw new ServiceError('401 unauthorized');
+};
+const propagated = await splitOnShapeError(serviceFailure, ['a', 'b', 'c', 'd'], undefined).then(
+  () => 'resolved',
+  (e: unknown) => (e instanceof ServiceError ? 'service' : 'other'),
+);
+check('splitOnShapeError never splits on a service error', propagated === 'service' && calls === 1, `${propagated} calls=${calls}`);
+
+calls = 0;
+const aborted = new AbortController();
+aborted.abort();
+const onAbort = await splitOnShapeError(alwaysShape, ['a', 'b', 'c', 'd'], aborted.signal).then(
+  () => 'resolved',
+  (e: unknown) => (e instanceof ShapeError ? 'shape' : 'other'),
+);
+check('splitOnShapeError does not split after an abort', onAbort === 'shape' && calls === 1, `${onAbort} calls=${calls}`);
+
+calls = 0;
+const single = await splitOnShapeError(alwaysShape, ['only'], undefined).then(
+  () => 'resolved',
+  (e: unknown) => (e instanceof ShapeError ? 'shape' : 'other'),
+);
+check('splitOnShapeError leaves a single unit alone', single === 'shape' && calls === 1, `${single} calls=${calls}`);
 
 console.log(`\n${pass}/${pass + fail} passed`);
 if (fail) throw new Error(`${fail} service checks failed`);

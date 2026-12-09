@@ -1,7 +1,7 @@
 import { proxyFetch } from '../lib/messaging';
 import type { Settings } from '../lib/settings';
 import { parseOpenAIArray } from './codec';
-import { parseRetryAfter, retryableStatus, ServiceError, ShapeError, type TranslateService } from './types';
+import { parseRetryAfter, retryableStatus, ServiceError, ShapeError, splitOnShapeError, type TranslateService } from './types';
 
 const LANG_NAMES: Record<string, string> = {
   'zh-CN': 'Simplified Chinese',
@@ -27,9 +27,6 @@ function parseArray(content: string, expected: number): string[] {
   if (!arr) throw new ShapeError('OpenAI: response array length mismatch');
   return arr;
 }
-
-/** Keep bisection in check: batches are ≤8 units, so three levels isolate a bad item without a request storm. */
-const MAX_SPLIT_DEPTH = 3;
 
 export function createOpenAI(cfg: Settings['openai']): TranslateService {
   async function ask(texts: string[], langName: string, signal?: AbortSignal): Promise<string> {
@@ -67,36 +64,12 @@ export function createOpenAI(cfg: Settings['openai']): TranslateService {
     return content;
   }
 
-  /**
-   * A malformed or truncated array currently fails the whole batch and retries it unchanged.
-   * Splitting on shape errors narrows the blast radius: one awkward unit (or a truncated tail)
-   * no longer costs its siblings their translations. Halves settle independently, and a failed
-   * half becomes an empty slot the engine retries on its own.
-   */
-  async function run(texts: string[], langName: string, signal: AbortSignal | undefined, depth: number): Promise<string[]> {
-    const content = await ask(texts, langName, signal);
-    try {
-      return parseArray(content, texts.length);
-    } catch (e) {
-      if (texts.length <= 1 || depth >= MAX_SPLIT_DEPTH || signal?.aborted) throw e;
-      const mid = Math.ceil(texts.length / 2);
-      const [left, right] = await Promise.allSettled([
-        run(texts.slice(0, mid), langName, signal, depth + 1),
-        run(texts.slice(mid), langName, signal, depth + 1),
-      ]);
-      if (left.status === 'rejected' && right.status === 'rejected') throw left.reason;
-      const out = new Array<string>(texts.length).fill('');
-      if (left.status === 'fulfilled') left.value.forEach((v, i) => (out[i] = v));
-      if (right.status === 'fulfilled') right.value.forEach((v, i) => (out[mid + i] = v));
-      return out;
-    }
-  }
-
   return {
     id: `openai:${cfg.baseUrl.replace(/\/+$/, '')}:${cfg.model}`,
     async translate(texts, to, signal) {
       if (!cfg.apiKey) throw new ServiceError('OpenAI: API key not configured');
-      return run(texts, LANG_NAMES[to] ?? to, signal, 0);
+      const langName = LANG_NAMES[to] ?? to;
+      return splitOnShapeError(async (list) => parseArray(await ask(list, langName, signal), list.length), texts, signal);
     },
   };
 }
