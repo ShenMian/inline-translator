@@ -95,7 +95,16 @@ export class Engine {
 
   /** @internal Whether `p` is still the live paragraph for its anchor (a rescan may have replaced it). */
   isCurrent(p: Paragraph): boolean {
-    return this.nodePara.get(p.anchor) === p;
+    if (this.nodePara.get(p.anchor) !== p) return false;
+    // A host re-render may reparent the old anchor under a new run node; the rescanned paragraph
+    // then owns that ancestor while the old paragraph still points at the nested anchor.
+    for (let n = p.anchor.parentNode; n && n !== p.root; n = n.parentNode) {
+      if (n.nodeType === Node.ELEMENT_NODE) {
+        const t = this.nodePara.get(n);
+        if (t && t !== p) return false;
+      }
+    }
+    return true;
   }
 
   private freshCtx(): WalkContext {
@@ -164,10 +173,7 @@ export class Engine {
     if (this.destroyed || el.closest('[data-ilt-ui]')) return;
     for (const p of this.wrappers) {
       if (p.wrapper?.contains(el)) {
-        removeWrapper(p);
-        this.wrappers.delete(p);
-        if (this.rootPara.get(p.root) === p) this.rootPara.delete(p.root);
-        for (const n of p.nodes) if (this.nodePara.get(n) === p) this.nodePara.delete(n);
+        this.drop(p);
         return;
       }
     }
@@ -181,12 +187,7 @@ export class Engine {
       (p) => p.root === cur && (p.wrapper?.isConnected || p.pending?.isConnected),
     );
     if (existing.length > 0) {
-      for (const p of existing) {
-        removeWrapper(p);
-        this.wrappers.delete(p);
-        if (this.rootPara.get(p.root) === p) this.rootPara.delete(p.root);
-        for (const n of p.nodes) if (this.nodePara.get(n) === p) this.nodePara.delete(n);
-      }
+      for (const p of existing) this.drop(p);
       return;
     }
 
@@ -196,6 +197,31 @@ export class Engine {
       ps = direct.length ? direct : [];
     }
     if (!ps.length) return;
+
+    // A hovered container can cover units the page pass already owns. Building fresh paragraphs
+    // for them would render a second translation and leave the older paragraph's indicator
+    // orphaned at the same spot, so reuse what is live and only translate the free units.
+    const live = new Set<Paragraph>();
+    const free: Paragraph[] = [];
+    for (const p of ps) {
+      let owned = false;
+      for (const n of p.nodes) {
+        const t = this.nodePara.get(n);
+        if (t && (t.wrapper?.isConnected || t.pending?.isConnected)) {
+          live.add(t);
+          owned = true;
+        }
+      }
+      if (!owned) free.push(p);
+    }
+    if (live.size) {
+      if (!free.length) {
+        // Tapping a fully translated container toggles it off; in-flight units are left to finish.
+        if (Array.from(live).every((p) => p.wrapper?.isConnected)) for (const p of live) this.drop(p);
+        return;
+      }
+      ps = free;
+    }
 
     const rootNode = cur.getRootNode();
     if (
@@ -353,6 +379,15 @@ export class Engine {
     this.rootPara.set(p.root, prev);
   }
 
+  /** @internal Remove a paragraph's translation/indicator and every pointer the engine keeps to it. */
+  drop(p: Paragraph): void {
+    removeWrapper(p);
+    this.pipeline.dropPending(p);
+    this.wrappers.delete(p);
+    if (this.rootPara.get(p.root) === p) this.rootPara.delete(p.root);
+    for (const n of p.nodes) if (this.nodePara.get(n) === p) this.nodePara.delete(n);
+  }
+
   private register(p: Paragraph, ctx: WalkContext, immediate = false): void {
     if (isSameLang(p.text, this.settings.targetLang)) return;
     const existing = this.nodePara.get(p.anchor);
@@ -442,14 +477,16 @@ export class Engine {
     this.cleanup();
   }
 
-  /** Remove orphan translations/spinners whose anchor is gone. */
+  /** Remove orphan translations/spinners whose anchor is gone or whose source was rescanned. */
   private cleanup(): void {
     for (const p of this.wrappers) {
       const external = !!p.wrapper && !p.root.contains(p.wrapper);
-      if (!(p.wrapper ?? p.pending)?.isConnected || !(p.anchor.isConnected || (external && p.root.isConnected))) {
-        removeWrapper(p);
-        this.wrappers.delete(p);
-        if (this.rootPara.get(p.root) === p) this.rootPara.delete(p.root);
+      if (
+        !this.isCurrent(p) ||
+        !(p.wrapper ?? p.pending)?.isConnected ||
+        !(p.anchor.isConnected || (external && p.root.isConnected))
+      ) {
+        this.drop(p);
       }
     }
     if (this.pipeline.pruneDisconnected()) this.emitStatus();

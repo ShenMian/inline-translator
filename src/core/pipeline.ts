@@ -24,6 +24,7 @@ export interface PipelineHost {
   readonly base: { readonly blockSel: string; readonly inlineSel: string };
   readonly wrappers: Set<Paragraph>;
   isCurrent(p: Paragraph): boolean;
+  drop(p: Paragraph): void;
   emitStatus(): void;
 }
 
@@ -98,6 +99,7 @@ export class Pipeline {
     for (const p of list) {
       this.attempts.delete(p);
       if (p.anchor.isConnected && this.host.isCurrent(p)) this.enqueue(p);
+      else this.discard(p);
     }
     this.host.emitStatus();
   }
@@ -106,12 +108,20 @@ export class Pipeline {
   pruneDisconnected(): boolean {
     let pruned = false;
     for (const p of this.failed) {
-      if (!p.anchor.isConnected) {
+      if (!p.anchor.isConnected || !this.host.isCurrent(p)) {
         this.failed.delete(p);
         pruned = true;
       }
     }
     return pruned;
+  }
+
+  /** Forget a unit the engine no longer tracks: a rescan may hand its source to a fresh
+   *  paragraph, so any indicator or wrapper still pointing at the old spot must go with it. */
+  private discard(p: Paragraph): void {
+    this.attempts.delete(p);
+    this.failed.delete(p);
+    this.host.drop(p);
   }
 
   enqueue(p: Paragraph): void {
@@ -156,7 +166,11 @@ export class Pipeline {
   private takePendings(): Paragraph[] {
     const list: Paragraph[] = [];
     for (const p of Array.from(this.pendingQueue)) {
-      if (!this.host.isCurrent(p) || !p.anchor.isConnected || p.wrapper || p.pending) {
+      if (!this.host.isCurrent(p) || !p.anchor.isConnected) {
+        this.discard(p);
+        continue;
+      }
+      if (p.wrapper || p.pending) {
         this.pendingQueue.delete(p);
         continue;
       }
@@ -255,7 +269,11 @@ export class Pipeline {
 
   /** Bounded exponential-backoff retry for a failed unit; mark it failed once attempts run out. */
   private handleItemFailure(p: Paragraph, retryable: boolean, retryAfterMs?: number): void {
-    if (!this.host.active || !this.host.isCurrent(p)) return;
+    if (!this.host.active) return;
+    if (!p.anchor.isConnected || !this.host.isCurrent(p)) {
+      this.discard(p);
+      return;
+    }
     const n = (this.attempts.get(p) ?? 0) + 1;
     this.attempts.set(p, n);
     if (retryable && n < MAX_ATTEMPTS) {
@@ -266,6 +284,7 @@ export class Pipeline {
         this.retryTimers.delete(t);
         this.retryScheduled--;
         if (this.host.active && this.host.isCurrent(p)) this.enqueue(p);
+        else this.discard(p);
         this.host.emitStatus();
       }, delay);
       this.retryTimers.add(t);
@@ -285,7 +304,11 @@ export class Pipeline {
   }
 
   private applyResult(p: Paragraph, tr: string): void {
-    if (!this.host.active || !p.anchor.isConnected || !this.host.isCurrent(p)) return;
+    if (!this.host.active) return;
+    if (!p.anchor.isConnected || !this.host.isCurrent(p)) {
+      this.discard(p);
+      return;
+    }
     removePending(p);
     let nodes: Node[];
     try {
