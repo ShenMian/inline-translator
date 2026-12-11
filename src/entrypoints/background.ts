@@ -50,6 +50,17 @@ async function toggleActiveTab(): Promise<ToggleResponse> {
 const STATE_POLL_MS = 120;
 const pendingPolls = new Map<string, { anyActive: boolean }>();
 const toggleChains = new Map<number, Promise<ToggleResponse>>();
+const ICONS = { 16: 'icon/16.png', 32: 'icon/32.png', 48: 'icon/48.png', 128: 'icon/128.png' };
+const ACTIVE_ICONS = {
+  16: 'icon/active-16.png',
+  32: 'icon/active-32.png',
+  48: 'icon/active-48.png',
+  128: 'icon/active-128.png',
+};
+
+function setActionState(tabId: number, active: boolean): void {
+  void browser.action.setIcon({ tabId, path: active ? ACTIVE_ICONS : ICONS }).catch(() => {});
+}
 
 async function toggleTab(tabId: number): Promise<ToggleResponse> {
   const token = crypto.randomUUID();
@@ -106,6 +117,12 @@ export default defineBackground(() => {
         sendResponse({});
         return;
       }
+      if (msg?.type === 'state-changed') {
+        const tabId = sender.tab?.id;
+        if (tabId != null) setActionState(tabId, msg.active);
+        sendResponse({});
+        return;
+      }
       if (msg?.type === 'toggle-tab') {
         const tabId = msg.tabId ?? sender.tab?.id;
         const run = tabId != null ? enqueueToggle(tabId) : toggleActiveTab();
@@ -128,6 +145,10 @@ export default defineBackground(() => {
 
   browser.commands.onCommand.addListener((cmd) => {
     if (cmd === 'toggle-translate') void toggleActiveTab();
+  });
+
+  browser.tabs.onUpdated.addListener((tabId, changeInfo) => {
+    if (changeInfo.status === 'loading') setActionState(tabId, false);
   });
 
   void browser.contextMenus.removeAll().then(() => {

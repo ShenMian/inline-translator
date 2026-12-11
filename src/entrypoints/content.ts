@@ -71,13 +71,26 @@ export default defineContentScript({
           () => engine.status(),
           () => shortcut,
         );
-        engine.onStatus = () => floating?.sync();
       } else if (!show && floating) {
         floating.destroy();
         floating = null;
-        engine.onStatus = undefined;
       }
     };
+    const reportState = () => {
+      if (window.top !== window) return;
+      void browser.runtime.sendMessage({ type: 'state-changed', active: engine.active }).catch(() => {});
+    };
+    let reportedActive = engine.active;
+    engine.onStatus = () => {
+      floating?.sync();
+      if (engine.active === reportedActive) return;
+      reportedActive = engine.active;
+      reportState();
+    };
+    const onPageShow = (e: PageTransitionEvent) => {
+      if (e.persisted) reportState();
+    };
+    window.addEventListener('pageshow', onPageShow);
     syncFloating(settings.floating);
     // Show the accelerator that is really bound; a conflicting extension may leave the command unassigned
     void browser.runtime
@@ -160,6 +173,7 @@ export default defineContentScript({
       window.removeEventListener('keydown', onKeyDown, true);
       window.removeEventListener('keyup', onKeyUp, true);
       window.removeEventListener('popstate', onSpaNav);
+      window.removeEventListener('pageshow', onPageShow);
       nav?.removeEventListener('navigatesuccess', onSpaNav);
       floating?.destroy();
       engine.destroy();

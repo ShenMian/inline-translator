@@ -35,6 +35,8 @@ export type ContentMessage =
   | { type: 'state-report'; token: string; active: boolean }
   /** Background applies the absolute target state so frames can never end up in opposite phase. */
   | { type: 'set-active'; active: boolean }
+  /** The top frame reports translation on/off so the toolbar icon can reflect it. */
+  | { type: 'state-changed'; active: boolean }
   | { type: 'retry' }
   | { type: 'get-state' }
   | { type: 'settings-changed' };
