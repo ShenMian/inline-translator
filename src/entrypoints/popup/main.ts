@@ -39,6 +39,7 @@ let failed = 0;
 let lastError = '';
 let errorRetryable = true;
 let pageError = '';
+let pageUnavailable = false;
 
 const errorNotice = createErrorNotice(document, () => void retryFailed());
 $('error-mount').append(errorNotice.root);
@@ -60,6 +61,7 @@ async function notifyContent(): Promise<void> {
 function renderToggle(): void {
   const btn = $<HTMLButtonElement>('toggle');
   btn.textContent = active ? 'Restore original' : 'Translate page';
+  btn.disabled = pageUnavailable;
   btn.classList.toggle('btn-primary', !active);
   btn.classList.toggle('btn-neutral', active);
 }
@@ -77,6 +79,7 @@ function renderError(): void {
 
 async function refreshState(): Promise<void> {
   pageError = '';
+  pageUnavailable = false;
   if (tabId != null) {
     try {
       const s = (await browser.tabs.sendMessage(tabId, { type: 'get-state' }, { frameId: 0 })) as EngineStatus;
@@ -90,6 +93,7 @@ async function refreshState(): Promise<void> {
       failed = 0;
       lastError = '';
       errorRetryable = true;
+      pageUnavailable = true;
       pageError = 'Inline Translator is unavailable here. Refresh the page or try a regular web page.';
     }
   }
