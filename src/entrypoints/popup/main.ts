@@ -94,7 +94,7 @@ async function refreshState(): Promise<void> {
       lastError = '';
       errorRetryable = true;
       pageUnavailable = true;
-      pageError = 'Inline Translator is unavailable here. Refresh the page or try a regular web page.';
+      pageError = 'Refresh the page or try a regular web page.';
     }
   }
   renderToggle();

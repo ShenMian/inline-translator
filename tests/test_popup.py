@@ -59,7 +59,7 @@ def main():
         page.wait_for_selector("#error-mount .ilt-error", state="visible")
         check(
             "unsupported page error is visible",
-            "unavailable" in page.inner_text("#error-mount .ilt-error-message"),
+            "Refresh the page" in page.inner_text("#error-mount .ilt-error-message"),
             page.inner_text("#error-mount .ilt-error-message"),
         )
 
@@ -73,7 +73,7 @@ def main():
         )
         check(
             "background reports uninjectable pages",
-            result.get("ok") is False and "unavailable" in result.get("error", ""),
+            result.get("ok") is False and "Refresh the page" in result.get("error", ""),
             str(result),
         )
         blocked.close()
