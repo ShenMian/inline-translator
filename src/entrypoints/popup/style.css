@@ -2,6 +2,18 @@
 @plugin "daisyui";
 body { width: 300px; }
 
+/* The restore state is a filled neutral button: an outline or base tint blends into the dark
+   theme background, so fill it with the contrasting foreground color instead. */
+#toggle.btn-restore:not(:disabled) {
+  background-color: color-mix(in oklab, var(--color-base-content) 18%, transparent);
+  border-color: transparent;
+}
+
+#toggle.btn-restore:not(:disabled):hover,
+#toggle.btn-restore:not(:disabled):active {
+  background-color: color-mix(in oklab, var(--color-base-content) 26%, transparent);
+}
+
 .ilt-error {
   display: flex;
   align-items: flex-start;

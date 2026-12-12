@@ -63,7 +63,7 @@ function renderToggle(): void {
   btn.textContent = active ? 'Restore original' : 'Translate page';
   btn.disabled = pageUnavailable;
   btn.classList.toggle('btn-primary', !active);
-  btn.classList.toggle('btn-neutral', active);
+  btn.classList.toggle('btn-restore', active);
 }
 
 function renderError(): void {
