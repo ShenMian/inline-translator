@@ -62,6 +62,7 @@ def main():
             "Refresh the page" in page.inner_text("#error-mount .ilt-error-message"),
             page.inner_text("#error-mount .ilt-error-message"),
         )
+        check("translate button disabled on unsupported page", page.eval_on_selector("#toggle", "el => el.disabled"))
 
         blocked = ctx.new_page()
         blocked.goto("edge://settings")
@@ -88,6 +89,8 @@ def main():
                 }
             }"""
         )
+        # The unavailable page disabled the toggle; re-enable it to test the missing-background path
+        page.eval_on_selector("#toggle", "el => el.disabled = false")
         page.click("#toggle")
         page.wait_for_function(
             "() => document.querySelector('#error-mount .ilt-error-message').textContent.includes('background is not responding')"
