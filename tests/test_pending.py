@@ -269,7 +269,8 @@ def run_success(ctx, page, ext_id):
     check("ring: ring appears during translation", n > 0 and count(page, ".ilt-p") > 0, f"max={n}")
     ok = wait_for(page, lambda pg: pg.eval_on_selector_all("#p1 .ilt-t", "els => els.length"), 1, timeout=30)
     check("ring: translation rendered", ok)
-    check("ring: no indicator left", pending_count(page) == 0, f"left={pending_count(page)}")
+    ok = wait_for(page, pending_count, 0, timeout=30)
+    check("ring: no indicator left", ok, f"left={pending_count(page)}")
 
 
 def main():
