@@ -38,10 +38,6 @@ export class Roots {
     for (const root of Array.from(this.styleRoots.keys())) this.applyStyles(root);
   }
 
-  hasStyles(root: Document | ShadowRoot): boolean {
-    return this.styleRoots.has(root);
-  }
-
   stop(): void {
     this.subRoots.clear();
     this.disposeStyles();

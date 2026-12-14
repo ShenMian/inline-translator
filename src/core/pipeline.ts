@@ -157,7 +157,7 @@ export class Pipeline {
     }
   }
 
-  /** Forget a queued skeleton, e.g. when the hover path tears its own indicator down. */
+  /** Forget a queued skeleton whose unit is being dropped. */
   dropPending(p: Paragraph): void {
     this.pendingQueue.delete(p);
   }
@@ -189,12 +189,6 @@ export class Pipeline {
       else renderPending(p);
       this.host.wrappers.add(p);
     }
-  }
-
-  private flushPendings(): void {
-    if (!this.pendingQueue.size) return;
-    this.renderPendings(this.takePendings());
-    if (this.pendingQueue.size) this.scheduleRenderFlush();
   }
 
   private flush(): void {
@@ -353,9 +347,7 @@ export class Pipeline {
   }
 
   private flushRenders(): void {
-    // Spot translation runs while the engine is inactive: its indicators must flush too
     if (!this.host.active) {
-      this.flushPendings();
       this.renderQueue.clear();
       return;
     }

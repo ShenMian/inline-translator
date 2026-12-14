@@ -1,16 +1,14 @@
-import { cacheGet, cacheKey, cacheSet } from '../lib/cache';
 import { isSameLang } from '../lib/lang';
 import { joinSelectors, matchRules, type EffectiveRule } from '../lib/rules';
 import type { Settings } from '../lib/settings';
 import { BUILTIN_RULES } from '../rules/builtin';
 import { getService, type TranslateService } from '../services';
-import { isBlockedByAncestor, isGroup, isInsideOurs, isOurs } from './filter';
+import { isBlockedByAncestor, isInsideOurs, isOurs } from './filter';
 import { Mutations } from './mutations';
 import { Watcher } from './observe';
 import { Pipeline } from './pipeline';
-import { removePending, removeWrapper, renderTranslation } from './render';
+import { removePending, removeWrapper } from './render';
 import { Roots } from './roots';
-import { restore } from './serialize';
 import type { Paragraph, Root, WalkContext } from './types';
 import { Viewport } from './viewport';
 import { extractParagraphs, isBlock } from './walk';
@@ -168,120 +166,6 @@ export class Engine {
     this.roots.disposeStyles();
   }
 
-  /** Spot-translate (or toggle off) the single paragraph block under the user's pointer (Alt-hover). */
-  async toggleElement(el: Element): Promise<void> {
-    if (this.destroyed || el.closest('[data-ilt-ui]')) return;
-    for (const p of this.wrappers) {
-      if (p.wrapper?.contains(el)) {
-        this.drop(p);
-        return;
-      }
-    }
-    const ctx = this.freshCtx();
-    let cur: Element = isGroup(el) && el.parentElement ? el.parentElement : el;
-    const body = cur.ownerDocument?.body ?? document.body;
-    while (cur.parentElement && cur !== body && !isBlock(cur, ctx)) cur = cur.parentElement;
-    if (cur === body || cur === cur.ownerDocument?.documentElement || isBlockedByAncestor(cur, ctx)) return;
-
-    const existing = Array.from(this.wrappers).filter(
-      (p) => p.root === cur && (p.wrapper?.isConnected || p.pending?.isConnected),
-    );
-    if (existing.length > 0) {
-      for (const p of existing) this.drop(p);
-      return;
-    }
-
-    let ps = extractParagraphs(cur, ctx).filter((p) => !isSameLang(p.text, this.settings.targetLang));
-    if (ps.length > 4) {
-      const direct = ps.filter((p) => p.root === cur);
-      ps = direct.length ? direct : [];
-    }
-    if (!ps.length) return;
-
-    // A hovered container can cover units the page pass already owns. Building fresh paragraphs
-    // for them would render a second translation and leave the older paragraph's indicator
-    // orphaned at the same spot, so reuse what is live and only translate the free units.
-    const live = new Set<Paragraph>();
-    const free: Paragraph[] = [];
-    for (const p of ps) {
-      let owned = false;
-      for (const n of p.nodes) {
-        const t = this.nodePara.get(n);
-        if (t && (t.wrapper?.isConnected || t.pending?.isConnected)) {
-          live.add(t);
-          owned = true;
-        }
-      }
-      if (!owned) free.push(p);
-    }
-    if (live.size) {
-      if (!free.length) {
-        // Tapping a fully translated container toggles it off; in-flight units are left to finish.
-        if (Array.from(live).every((p) => p.wrapper?.isConnected)) for (const p of live) this.drop(p);
-        return;
-      }
-      ps = free;
-    }
-
-    const rootNode = cur.getRootNode();
-    if (
-      (rootNode.nodeType === Node.DOCUMENT_NODE || rootNode.nodeType === Node.DOCUMENT_FRAGMENT_NODE) &&
-      !this.roots.hasStyles(rootNode as Document | ShadowRoot)
-    ) {
-      this.roots.applyStyles(rootNode as Document | ShadowRoot);
-    }
-
-    const to = this.settings.targetLang;
-    const serviceId = this.service.id;
-    const results = new Array<string>(ps.length).fill('');
-    const missIdx: number[] = [];
-    for (let i = 0; i < ps.length; i++) {
-      const hit = cacheGet(cacheKey(serviceId, to, ps[i]!.rich));
-      if (hit !== undefined) results[i] = hit;
-      else missIdx.push(i);
-    }
-    if (missIdx.length) {
-      for (const i of missIdx) {
-        const p = ps[i]!;
-        for (const n of p.nodes) this.nodePara.set(n, p);
-        this.pipeline.showPending(p);
-        this.wrappers.add(p);
-      }
-      try {
-        const fetched = await this.service.translate(
-          missIdx.map((i) => ps[i]!.rich),
-          to,
-        );
-        missIdx.forEach((pIdx, j) => {
-          const tr = fetched[j] ?? '';
-          if (tr) {
-            results[pIdx] = tr;
-            cacheSet(cacheKey(serviceId, to, ps[pIdx]!.rich), tr);
-          }
-        });
-      } catch (e) {
-        console.warn('[ilt] hover translate failed:', e);
-        return;
-      } finally {
-        for (const i of missIdx) {
-          removePending(ps[i]!);
-          this.pipeline.dropPending(ps[i]!);
-        }
-      }
-    }
-    if (this.destroyed) return;
-    for (let i = 0; i < ps.length; i++) {
-      const p = ps[i]!;
-      const tr = results[i];
-      if (!tr || !p.anchor.isConnected) continue;
-      const nodes = restore(tr, p.tokens);
-      if (!nodes.length) continue;
-      renderTranslation(p, nodes, to, this.base.blockSel, this.base.inlineSel);
-      this.wrappers.add(p);
-      for (const n of p.nodes) this.nodePara.set(n, p);
-    }
-  }
-
   status(): EngineStatus {
     return { active: this.active, ...this.pipeline.status() };
   }
@@ -314,10 +198,7 @@ export class Engine {
     this.service = getService(s);
     this.rule = nextRule;
     this.base = this.baseFor(nextRule);
-    if (!this.active) {
-      if (s.style !== prev.style) this.roots.restyleAll();
-      return;
-    }
+    if (!this.active) return;
     if (retranslate || rulesChanged || siteRuleChanged) {
       this.stop();
       this.start();

@@ -189,11 +189,11 @@ def run_blocked(ctx, page, ext_id):
     # A host re-render can keep the old text node and reparent it under a wrapper. The rescan then
     # produces a new anchor while the old paragraph still owns a connected skeleton; that skeleton
     # must be dropped instead of lingering as a second bar.
-    wait_for(page, lambda pg: pg.eval_on_selector_all("#hc-a .ilt-p-sk", "els => els.length"), 1, timeout=5)
-    page.eval_on_selector("#hc-a .ilt-p-sk", "el => el.dataset.probe = 'old'")
+    wait_for(page, lambda pg: pg.eval_on_selector_all("#rp-a .ilt-p-sk", "els => els.length"), 1, timeout=5)
+    page.eval_on_selector("#rp-a .ilt-p-sk", "el => el.dataset.probe = 'old'")
     page.evaluate(
         """() => {
-            const p = document.getElementById('hc-a');
+            const p = document.getElementById('rp-a');
             const text = p.firstChild;
             const wrap = document.createElement('span');
             p.insertBefore(wrap, text);
@@ -202,21 +202,15 @@ def run_blocked(ctx, page, ext_id):
     )
     replaced = wait_for(
         page,
-        lambda pg: pg.eval_on_selector_all("#hc-a .ilt-p-sk", "els => els.length === 1 && els[0].dataset.probe !== 'old'"),
+        lambda pg: pg.eval_on_selector_all("#rp-a .ilt-p-sk", "els => els.length === 1 && els[0].dataset.probe !== 'old'"),
         True,
         timeout=5,
     )
     check(
         "blocked: reparented source drops the stale skeleton",
         replaced,
-        page.eval_on_selector("#hc-a", "el => el.innerHTML"),
+        page.eval_on_selector("#rp-a", "el => el.innerHTML"),
     )
-    # Alt-tap a container whose units are still in flight: the spot path must reuse the live
-    # paragraphs instead of stacking duplicates whose older indicators would be orphaned.
-    box = page.locator("#hover-container").bounding_box()
-    page.mouse.move(box["x"] + 3, box["y"] + 3)
-    page.keyboard.press("Alt")
-    time.sleep(0.5)
     # Live mode switch while retries are in flight: skeletons must become rings in place
     pop = set_pending(ctx, ext_id, "ring")
     pop.close()
@@ -225,10 +219,6 @@ def run_blocked(ctx, page, ext_id):
           f"sk={count(page, '.ilt-p-sk')} ring={count(page, '.ilt-p')}")
     ok = wait_for(page, pending_count, 0, timeout=30)
     check("blocked: indicators removed after final failure", ok, f"left={pending_count(page)}")
-    check(
-        "blocked: container hover leaves no orphaned indicators",
-        page.eval_on_selector("#hover-container", "el => el.querySelectorAll('.ilt-p, .ilt-p-sk').length") == 0,
-    )
     check("blocked: no wrappers on failure", wrapper_count(page) == 0)
     retry = page.locator("[data-ilt-ui] button.retry.show")
     check("blocked: retry affordance shown", retry.count() == 1)
@@ -264,7 +254,7 @@ def run_success(ctx, page, ext_id):
     toggle(page)
     time.sleep(0.3)
     check("success: toggle off clears DOM", pending_count(page) == 0 and wrapper_count(page) == 0)
-    # Popup preview follows the selected mode; drop the cache so the spot translation hits network
+    # Popup preview follows the selected mode; drop the cache so the ring pass hits network
     pop = open_popup(ctx, ext_id)
     check("popup: skeleton preview renders bars", pop.eval_on_selector_all("#pending-preview .ilt-p-sk .ilt-p-l", "e => e.length") >= 1)
     pop.select_option("#pending", "ring")
@@ -274,14 +264,12 @@ def run_success(ctx, page, ext_id):
     pop.evaluate("() => chrome.storage.local.remove('cache')")
     pop.close()
     time.sleep(0.5)
-    box = page.locator("#p1").bounding_box()
-    page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
-    page.keyboard.press("Alt")
+    toggle(page)
     n = wait_pending_seen(page, timeout=6)
-    check("hover: ring appears during spot translation", n > 0 and count(page, ".ilt-p") > 0, f"max={n}")
+    check("ring: ring appears during translation", n > 0 and count(page, ".ilt-p") > 0, f"max={n}")
     ok = wait_for(page, lambda pg: pg.eval_on_selector_all("#p1 .ilt-t", "els => els.length"), 1, timeout=30)
-    check("hover: spot translation rendered", ok)
-    check("hover: no indicator left", pending_count(page) == 0, f"left={pending_count(page)}")
+    check("ring: translation rendered", ok)
+    check("ring: no indicator left", pending_count(page) == 0, f"left={pending_count(page)}")
 
 
 def main():
