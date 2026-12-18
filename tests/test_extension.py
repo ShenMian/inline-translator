@@ -548,6 +548,69 @@ def run_fixture(page):
     check("fixture: text change triggers retranslation", changed, f"{before[:20]} -> {after[:20]}")
 
     page.evaluate("window.scrollTo(0, 0)")
+    # Placement regressions: tight flex hosts must not grow, clipped hosts must not hide the translation
+    page.eval_on_selector("#height-card", "el => el.scrollIntoView({ block: 'center' })")
+    try:
+        page.wait_for_function(
+            "() => Array.from(document.querySelectorAll('.ilt-t')).some(w => w.textContent.includes('Summary text inside'))",
+            timeout=15000,
+        )
+    except Exception:
+        pass
+    time.sleep(0.5)
+    geom = page.evaluate(
+        """() => {
+            const info = (id) => {
+                const el = document.getElementById(id);
+                if (!el) return null;
+                const w = el.querySelector('.ilt-t')
+                    || (el.nextElementSibling && el.nextElementSibling.classList.contains('ilt-t') ? el.nextElementSibling : null);
+                const r = el.getBoundingClientRect();
+                const wr = w ? w.getBoundingClientRect() : null;
+                return {
+                    w: Math.round(r.width), h: Math.round(r.height),
+                    inside: el.querySelectorAll('.ilt-t').length,
+                    wrapH: wr ? Math.round(wr.height) : 0,
+                };
+            };
+            const card = document.getElementById('height-card');
+            const cardWrap = Array.from(document.querySelectorAll('.ilt-t')).find(w => w.textContent.includes('Summary text inside'));
+            const cr = card.getBoundingClientRect();
+            const wr = cardWrap ? cardWrap.getBoundingClientRect() : null;
+            const outside = !!cardWrap && !card.contains(cardWrap);
+            const fullyInside = !!wr && wr.top >= cr.top - 1 && wr.bottom <= cr.bottom + 1;
+            return {
+                tail: info('clip-tail'), sig: info('sig-row'), short: info('flex-short'),
+                card: {
+                    h: Math.round(cr.height),
+                    inside: card.querySelectorAll('.ilt-t').length,
+                    wrapH: wr ? Math.round(wr.height) : 0,
+                    clipped: !!wr && !outside && !fullyInside,
+                },
+            };
+        }"""
+    )
+    check(
+        "fixture: nowrap short label stays on one line",
+        bool(geom and geom["tail"] and geom["tail"]["wrapH"] and 20 <= geom["tail"]["h"] <= 26),
+        str(geom and geom["tail"]),
+    )
+    check(
+        "fixture: tight flex signature row keeps its height",
+        bool(geom and geom["sig"] and geom["sig"]["h"] <= 24),
+        str(geom and geom["sig"]),
+    )
+    check(
+        "fixture: shrink-to-fit label keeps its width",
+        bool(geom and geom["short"] and abs(geom["short"]["w"] - 108) <= 2),
+        str(geom and geom["short"]),
+    )
+    check(
+        "fixture: fixed-height card keeps height and shows unclipped translation",
+        bool(geom and geom["card"] and 76 <= geom["card"]["h"] <= 80 and geom["card"]["wrapH"] > 0 and not geom["card"]["clipped"]),
+        str(geom and geom["card"]),
+    )
+
     page.screenshot(path=str(SHOTS / "fixture-top.png"))
     page.eval_on_selector("#flex-between", "el => el.scrollIntoView({ block: 'center' })")
     page.screenshot(path=str(SHOTS / "fixture-flex.png"))
