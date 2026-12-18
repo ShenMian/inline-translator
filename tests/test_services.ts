@@ -1,5 +1,6 @@
 // Unit checks for translation service helpers (tag-safe splitting, Edge tag round-trip, OpenAI JSON parsing).
 import { decodeEdgeRich, encodeEdgeRich, parseOpenAIArray, splitLong } from '../src/services/codec.ts';
+import { createGoogle } from '../src/services/google.ts';
 import { ServiceError, ShapeError, splitOnShapeError } from '../src/services/types.ts';
 
 let pass = 0;
@@ -116,6 +117,90 @@ const single = await splitOnShapeError(alwaysShape, ['only'], undefined).then(
   (e: unknown) => (e instanceof ShapeError ? 'shape' : 'other'),
 );
 check('splitOnShapeError leaves a single unit alone', single === 'shape' && calls === 1, `${single} calls=${calls}`);
+
+// Google long-paragraph translation: chunked POST, per-chunk failure isolation, GET fallback only.
+type MockReq = { url: string; method?: string; body?: string };
+const mockResponse = (ok: boolean, status: number, body: string) => ({ ok, status, body });
+function mockGoogle(handler: (req: MockReq) => ReturnType<typeof mockResponse>) {
+  const reqs: MockReq[] = [];
+  const service = createGoogle(async (req) => {
+    reqs.push(req);
+    return handler(req);
+  });
+  return { service, reqs };
+}
+function formChunks(req: MockReq): string[] {
+  if (req.method === 'POST') return new URLSearchParams(req.body ?? '').getAll('q');
+  return new URL(req.url).searchParams.getAll('q');
+}
+
+const longText = 'This is a long paragraph sentence for chunked translation testing. '.repeat(120);
+{
+  const { service, reqs } = mockGoogle((req) => {
+    if (req.method === 'GET') return mockResponse(false, 429, 'throttled');
+    const chunks = formChunks(req);
+    return mockResponse(true, 200, JSON.stringify(chunks.map((q) => `译:${q}`)));
+  });
+  const [out = ''] = await service.translate([longText], 'zh-CN');
+  const chunks = splitLong(longText, 1400);
+  check('google: over-long text only sends POST requests', reqs.length > 0 && reqs.every((r) => r.method === 'POST' && r.url.includes('translate_a/t')), `reqs=${reqs.length}`);
+  check(
+    'google: long paragraph returns every translated chunk',
+    (out.match(/译:/g) ?? []).length === chunks.length && out.includes(chunks[0]!) && out.includes(chunks[chunks.length - 1]!),
+    `chunks=${chunks.length} out=${out.length}`,
+  );
+}
+
+{
+  const taggedLong = `${'a'.repeat(1385)}<t0>linked words spanning the boundary</t0>${'b'.repeat(3200)}`;
+  const { service, reqs } = mockGoogle((req) => {
+    const chunks = formChunks(req);
+    return mockResponse(true, 200, JSON.stringify(chunks.map((q) => `译:${q}`)));
+  });
+  await service.translate([taggedLong], 'zh-CN');
+  const sent = reqs.flatMap(formChunks);
+  check(
+    'google: chunked POST keeps pseudo-tag pairs balanced',
+    sent.length >= 2 && sent.every((c) => (c.match(/<t0>/g) ?? []).length === (c.match(/<\/t0>/g) ?? []).length),
+    JSON.stringify(sent.map((c) => c.length)),
+  );
+}
+
+{
+  const filler = 'This is a normal sentence without any marker. '.repeat(45);
+  const partialText = `${filler}FAILMARKER should fail here. ${filler}`;
+  const { service, reqs } = mockGoogle((req) => {
+    const chunks = formChunks(req);
+    if (chunks.some((q) => q.includes('FAILMARKER'))) return mockResponse(false, 400, 'bad chunk');
+    return mockResponse(true, 200, JSON.stringify(chunks.map((q) => `译:${q}`)));
+  });
+  const [out = ''] = await service.translate([partialText], 'zh-CN');
+  const chunks = splitLong(partialText, 1400);
+  check(
+    'google: a failed chunk keeps the other translated chunks',
+    (out.match(/译:/g) ?? []).length === chunks.length - 1 && !out.includes('FAILMARKER'),
+    `chunks=${chunks.length} outLen=${out.length} reqs=${reqs.length}`,
+  );
+}
+
+{
+  const text = `${'This is a normal sentence without any marker. '.repeat(45)}GETFALLBACK single bad chunk. ${'This is a normal sentence without any marker. '.repeat(45)}`;
+  const { service, reqs } = mockGoogle((req) => {
+    const chunks = formChunks(req);
+    if (req.method === 'GET') {
+      return mockResponse(true, 200, JSON.stringify({ sentences: [{ trans: `GET:${chunks[0]}` }] }));
+    }
+    if (chunks.some((q) => q.includes('GETFALLBACK'))) return mockResponse(false, 400, 'post rejected');
+    return mockResponse(true, 200, JSON.stringify(chunks.map((q) => `译:${q}`)));
+  });
+  const [out = ''] = await service.translate([text], 'zh-CN');
+  const gets = reqs.filter((r) => r.method === 'GET');
+  check(
+    'google: failed chunk falls back to single GET and keeps siblings',
+    gets.length === 1 && formChunks(gets[0]!).join('').includes('GETFALLBACK') && out.includes('GET:') && (out.match(/译:/g) ?? []).length >= 1,
+    `gets=${gets.length} outLen=${out.length}`,
+  );
+}
 
 console.log(`\n${pass}/${pass + fail} passed`);
 if (fail) throw new Error(`${fail} service checks failed`);

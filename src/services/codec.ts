@@ -1,4 +1,4 @@
-const MAX_Q = 4000;
+export const MAX_Q = 4000;
 const SENTENCE_END_RE = /^(?:[.!?]\s|[。！？\n])/;
 
 /** Split over-long text at sentence boundaries outside <tN>...</tN>, {{N}}, and HTML entities. */

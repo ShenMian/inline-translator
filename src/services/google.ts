@@ -1,14 +1,34 @@
-import { proxyFetch } from '../lib/messaging';
-import { splitLong } from './codec';
-import { parseRetryAfter, retryableStatus, ServiceError, sleep, type TranslateService } from './types';
+import { proxyFetch, type ProxyRequest, type ProxyResponse } from '../lib/messaging.ts';
+import { MAX_Q, splitLong } from './codec.ts';
+import { parseRetryAfter, retryableStatus, ServiceError, sleep, type TranslateService } from './types.ts';
 
 const BATCH_ENDPOINT = 'https://translate.googleapis.com/translate_a/t';
 const SINGLE_ENDPOINT = 'https://translate.googleapis.com/translate_a/single';
 const CONCURRENCY = 6;
-const MAX_Q = 4000;
 const MAX_BATCH_CHARS = 4500;
+/** Long paragraphs are split smaller than a full POST batch: Google throttles ~4k GETs and
+ *  shorter chunks keep one bad chunk from costing the whole paragraph. */
+const LONG_CHUNK_CHARS = 1400;
 
-async function one(text: string, to: string, signal?: AbortSignal): Promise<string> {
+type Fetcher = (req: ProxyRequest, signal?: AbortSignal) => Promise<ProxyResponse>;
+
+function chunkSeparator(to: string): string {
+  // CJK/Thai run sentences together without spaces; joining with ' ' would inject stray spaces
+  return /^(zh|ja|ko|th)/i.test(to) ? '' : ' ';
+}
+
+function joinSegments(parts: string[], to: string): string {
+  const sep = chunkSeparator(to);
+  let out = '';
+  for (const part of parts) {
+    if (!part) continue;
+    if (out && sep && !/\s$/.test(out) && !/^\s/.test(part)) out += sep;
+    out += part;
+  }
+  return out;
+}
+
+async function one(text: string, to: string, signal: AbortSignal | undefined, fetchImpl: Fetcher): Promise<string> {
   const chunks = splitLong(text);
   const out: string[] = [];
   for (const chunk of chunks) {
@@ -25,7 +45,7 @@ async function one(text: string, to: string, signal?: AbortSignal): Promise<stri
     let lastStatus = 0;
     let lastRetryAfter: string | null | undefined;
     for (let attempt = 0; attempt < 2; attempt++) {
-      const res = await proxyFetch({ url: `${SINGLE_ENDPOINT}?${params}`, method: 'GET' }, signal);
+      const res = await fetchImpl({ url: `${SINGLE_ENDPOINT}?${params}`, method: 'GET' }, signal);
       if (res.ok) {
         const data = JSON.parse(res.body) as { sentences?: { trans?: string }[] };
         const joined = (data.sentences ?? []).map((s) => s.trans ?? '').join('');
@@ -54,14 +74,17 @@ async function one(text: string, to: string, signal?: AbortSignal): Promise<stri
     // Status 0 stands for the empty-200 case, which is throttling and worth retrying
     if (lastErr) throw new ServiceError(lastErr, retryableStatus(lastStatus), parseRetryAfter(lastRetryAfter));
   }
-  // CJK/Thai run sentences together without spaces; joining with ' ' would inject stray spaces
-  const sep = /^(zh|ja|ko|th)/i.test(to) ? '' : ' ';
-  return out.join(sep);
+  return joinSegments(out, to);
 }
 
 /** Batch multiple normal-sized paragraphs in a single POST to translate_a/t (default NMT mode
  *  preserves <tN>...</tN>, {{N}}, and newlines while keeping full sentence-level translation quality). */
-async function batchPost(texts: string[], to: string, signal?: AbortSignal): Promise<string[] | null> {
+async function batchPost(
+  texts: string[],
+  to: string,
+  signal: AbortSignal | undefined,
+  fetchImpl: Fetcher,
+): Promise<string[] | null> {
   const params = new URLSearchParams({
     client: 'gtx',
     dt: 't',
@@ -76,7 +99,7 @@ async function batchPost(texts: string[], to: string, signal?: AbortSignal): Pro
   let lastStatus = 0;
   let lastRetryAfter: string | null | undefined;
   for (let attempt = 0; attempt < 2; attempt++) {
-    const res = await proxyFetch(
+    const res = await fetchImpl(
       {
         url: `${BATCH_ENDPOINT}?${params}`,
         method: 'POST',
@@ -121,79 +144,159 @@ async function batchPost(texts: string[], to: string, signal?: AbortSignal): Pro
   return null;
 }
 
-export const google: TranslateService = {
-  id: 'google',
-  async translate(texts, to, signal) {
-    const out = new Array<string>(texts.length).fill('');
-    let firstError: ServiceError | null = null;
-    let failures = 0;
+/** Translate one over-long paragraph: chunk it, POST in batches, retry/split failed chunks on
+ *  their own with GET as the single-chunk fallback, and keep whatever chunks succeeded. */
+async function translateLong(
+  text: string,
+  to: string,
+  signal: AbortSignal | undefined,
+  fetchImpl: Fetcher,
+  recordChunkError: (e: unknown) => void,
+): Promise<string> {
+  const chunks = splitLong(text, LONG_CHUNK_CHARS);
+  const out = new Array<string>(chunks.length).fill('');
 
-    const recordError = (e: unknown, count: number) => {
-      if (signal?.aborted) return;
-      failures += count;
-      if (!firstError) firstError = e instanceof ServiceError ? e : new ServiceError(String(e), true);
-    };
-
-    const shortGroups: number[][] = [];
-    const longIndices: number[] = [];
-    let curGroup: number[] = [];
-    let curChars = 0;
-
-    for (let idx = 0; idx < texts.length; idx++) {
-      const t = texts[idx]!;
-      if (t.length > MAX_Q) {
-        longIndices.push(idx);
+  const groupSize = Math.max(1, Math.floor(MAX_BATCH_CHARS / LONG_CHUNK_CHARS));
+  for (let start = 0; start < chunks.length; start += groupSize) {
+    if (signal?.aborted) break;
+    const end = Math.min(chunks.length, start + groupSize);
+    try {
+      const res = await batchPost(chunks.slice(start, end), to, signal, fetchImpl);
+      if (res) {
+        res.forEach((v, i) => (out[start + i] = v));
         continue;
       }
-      if (curGroup.length > 0 && curChars + t.length > MAX_BATCH_CHARS) {
-        shortGroups.push(curGroup);
-        curGroup = [];
-        curChars = 0;
-      }
-      curGroup.push(idx);
-      curChars += t.length;
+    } catch (e) {
+      if (signal?.aborted) return '';
+      recordChunkError(e);
     }
-    if (curGroup.length) shortGroups.push(curGroup);
-
-    const fallbackIndices: number[] = [...longIndices];
-
-    for (const grp of shortGroups) {
-      if (signal?.aborted) return out;
-      try {
-        const res = await batchPost(
-          grp.map((idx) => texts[idx]!),
-          to,
-          signal,
-        );
-        if (res) {
-          grp.forEach((idx, j) => {
-            out[idx] = res[j]!;
-          });
-        } else {
-          fallbackIndices.push(...grp);
-        }
-      } catch (e) {
-        recordError(e, grp.length);
-      }
-    }
-
-    if (fallbackIndices.length) {
-      let cursor = 0;
-      const workers = Array.from({ length: Math.min(CONCURRENCY, fallbackIndices.length) }, async () => {
-        while (cursor < fallbackIndices.length) {
-          const idx = fallbackIndices[cursor++]!;
-          try {
-            out[idx] = await one(texts[idx]!, to, signal);
-          } catch (e) {
-            recordError(e, 1);
-            out[idx] = '';
+    // The batch failed as a whole: isolate each chunk so one bad chunk keeps its siblings.
+    await Promise.all(
+      Array.from({ length: end - start }, async (_, offset) => {
+        const idx = start + offset;
+        const chunk = chunks[idx]!;
+        if (signal?.aborted) return;
+        try {
+          const single = await batchPost([chunk], to, signal, fetchImpl);
+          if (single) {
+            out[idx] = single[0] ?? '';
+            return;
           }
+        } catch (e) {
+          if (signal?.aborted) return;
+          recordChunkError(e);
         }
-      });
-      await Promise.all(workers);
-    }
+        try {
+          out[idx] = await one(chunk, to, signal, fetchImpl);
+        } catch (e) {
+          if (signal?.aborted) return;
+          recordChunkError(e);
+          out[idx] = '';
+        }
+      }),
+    );
+  }
+  const parts = out.filter((v) => v.trim());
+  if (!parts.length) throw new ServiceError('Google: all chunks failed', true);
+  return joinSegments(out, to);
+}
 
-    if (failures === texts.length && firstError) throw firstError;
-    return out;
-  },
-};
+export function createGoogle(fetchImpl: Fetcher = proxyFetch): TranslateService {
+  return {
+    id: 'google',
+    async translate(texts, to, signal) {
+      const out = new Array<string>(texts.length).fill('');
+      let firstError: ServiceError | null = null;
+      let failures = 0;
+
+      const recordError = (e: unknown, count: number) => {
+        if (signal?.aborted) return;
+        failures += count;
+        if (!firstError) firstError = e instanceof ServiceError ? e : new ServiceError(String(e), true);
+      };
+
+      const shortGroups: number[][] = [];
+      const longIndices: number[] = [];
+      let curGroup: number[] = [];
+      let curChars = 0;
+
+      for (let idx = 0; idx < texts.length; idx++) {
+        const t = texts[idx]!;
+        if (t.length > MAX_Q) {
+          longIndices.push(idx);
+          continue;
+        }
+        if (curGroup.length > 0 && curChars + t.length > MAX_BATCH_CHARS) {
+          shortGroups.push(curGroup);
+          curGroup = [];
+          curChars = 0;
+        }
+        curGroup.push(idx);
+        curChars += t.length;
+      }
+      if (curGroup.length) shortGroups.push(curGroup);
+
+      const fallbackIndices: number[] = [];
+
+      for (const grp of shortGroups) {
+        if (signal?.aborted) return out;
+        try {
+          const res = await batchPost(
+            grp.map((idx) => texts[idx]!),
+            to,
+            signal,
+            fetchImpl,
+          );
+          if (res) {
+            grp.forEach((idx, j) => {
+              out[idx] = res[j]!;
+            });
+          } else {
+            fallbackIndices.push(...grp);
+          }
+        } catch (e) {
+          recordError(e, grp.length);
+        }
+      }
+
+      if (longIndices.length) {
+        let cursor = 0;
+        const workers = Array.from({ length: Math.min(CONCURRENCY, longIndices.length) }, async () => {
+          while (cursor < longIndices.length) {
+            const idx = longIndices[cursor++]!;
+            if (signal?.aborted) return;
+            try {
+              out[idx] = await translateLong(texts[idx]!, to, signal, fetchImpl, (e) => recordError(e, 0));
+            } catch (e) {
+              recordError(e, 1);
+              out[idx] = '';
+            }
+          }
+        });
+        await Promise.all(workers);
+      }
+
+      if (fallbackIndices.length) {
+        let cursor = 0;
+        const workers = Array.from({ length: Math.min(CONCURRENCY, fallbackIndices.length) }, async () => {
+          while (cursor < fallbackIndices.length) {
+            const idx = fallbackIndices[cursor++]!;
+            if (signal?.aborted) return;
+            try {
+              out[idx] = await one(texts[idx]!, to, signal, fetchImpl);
+            } catch (e) {
+              recordError(e, 1);
+              out[idx] = '';
+            }
+          }
+        });
+        await Promise.all(workers);
+      }
+
+      if (failures === texts.length && firstError) throw firstError;
+      return out;
+    },
+  };
+}
+
+export const google: TranslateService = createGoogle();
