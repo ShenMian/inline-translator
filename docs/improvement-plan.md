@@ -271,6 +271,20 @@ python tests/test_styles.py   # 本地，17 主题较慢
 7. **W5**：`<pre>` 散文分类（在 W3 规则测量之后）；达不到 0 污染则保持硬跳过。
 8. **W6**：范围选项（复用 `only`）、仅译文模式等 P2 项。
 
+### 执行状态（2026-12-18）
+
+| ID | 状态 | 记录 |
+| --- | --- | --- |
+| M0 | 已完成 | 对比脚本/fixture/README 入仓 `tests/compare/`；`docOverflowX` 合计按 `max(0, …)`；补 `sig-row`/`nowrap-card`/`flex-short`/`height-card`/`pre-mixed`/`rtl-mixed`；新增 `inspect-overlaps.mjs` 诊断脚本 |
+| W1 | 已完成 | `google.ts` 长段落按 1400 字符分块走 POST，单块失败隔离并保留成功分块，GET 仅作单块兜底；`#long` 已能完整翻译；`tests/test_services.ts` 增加 5 项检查 |
+| W2 | 已完成 | 见 §2.2 复核结论：`.ilt-t` 改 `white-space:normal; overflow-wrap:anywhere`；裁剪祖先外置、裁剪根所在的 flex 子项外置、shrink-to-fit `inline-flex/inline-grid` 外置、紧 flex 行增高外置；公平探针按行分片测交叠。fixture 复测 `clip-row` 30px、`clip-tail` 78×24、`sig-row`/`flex-short` 几何不变、`height-card` 高度不变；SO 公平探针 overlap=0；microsoft `docOverflowX=0`（amazon 反爬未测） |
+| W3 | 部分完成 | 已加 `ILT_BUILTIN_RULES=0` 构建开关与 README 用法；全量 24 站点逐规则贡献表、GitHub 过期选择器删除决策待测量 |
+| W4 | 部分完成 | 批内与在途按 `cacheKey` 去重（同 key 扇出到所有等待段落）+ 仅队列增长时延长防抖（上限 `BATCH_MAX_WAIT`）；`dedupe.html` E2E 验证 12 个重复段落合并为 1 条请求文本；延迟渲染默认不启用，待大页面基准数据 |
+| W5 | 未开始 | 依赖 W3 测量，且分类器达不到“0 污染代码块”硬约束则保持硬跳过 |
+| W6 | 未开始 | 悬停/划词、翻译范围默认值、仅译文模式需要产品决策 |
+
+已验证：`npm run typecheck`、`npm test`、`npm run build`；E2E `test_extension.py --fixtures-only` 72/72、`test_popup.py` 18/18、`test_cache.py` 16/16、`test_pending.py` 21/21、`test_retry.py` 19/19。
+
 ## 6. 非目标
 
 - 不扩充内置站点规则：目标是通用智能引擎，规则只作兜底。
