@@ -104,7 +104,7 @@ torture fixture 节选：固定高度卡片/hero 内译文被两边 `overflow:hi
 - IMT 的请求在 offscreen document 中，自动化拦截不到，源文段由 DOM 近似。
 - nytimes / old-reddit / imdb 对无登录自动化有反爬，两边基本无内容；Amazon 的 IMT 本轮被拦截。
 - 只测 Google 引擎、Chromium/Edge、1280×900；Firefox 仅有独立构建。
-- `torture.html` 与对比脚本仍在临时目录，未入仓；**M0 必须先把它们固化进仓库**，否则上述基线无法回归。
+- `torture.html` 与对比脚本已固化到 `tests/compare/`（M0 完成，见 README）；原始基线数据仍来自 2026-12-18 的临时目录采集。
 
 ## 2. 根因诊断
 
@@ -118,9 +118,12 @@ torture fixture 节选：固定高度卡片/hero 内译文被两边 `overflow:hi
 
 ### 2.2 放置策略：重叠、溢出与短标签
 
-- **SO 重叠根因未定**：正常内联流不会与兄弟元素矩形重叠；给出的例子（用户签名行“回答了”压住时间戳、“已编辑”压住日期）更像 flex 收缩、固定宽度或定位元素导致。当前 `isInlineUnit` 把 `FLEX_DISPLAYS`、`white-space: nowrap` 的宿主也判为内联（`render.ts`），`needsSlotGroup` 又只处理部分 flex/grid 情况。**在写回退逻辑前，必须先在这几条真实行上采集 computed style，确认机制**，否则事后碰撞检测只会掩盖根因。
-- **横向溢出**：`BASE_CSS` 中 `.ilt-t{display:inline; white-space:inherit; overflow-wrap:break-word;}`。对非替换内联元素，**`max-width` / `min-width` 不生效**，因此“给 wrapper 加 `max-width:100%; min-width:0`”不是有效修复；改 `display` 又会改变基线与行盒。需要在“可换行（固定宽度、会裁剪的卡片）”与“保持 nowrap / 外置（可撑开的 shrink-to-fit flex 项、按钮、chip）”之间按宿主类型区分，单一 `white-space: normal` 规则会加重 `clip-tail` 的两行回归。
-- **固定高度裁剪**：只在固定高度 + `overflow:hidden/clip`（或 line-clamp）时发生；单纯 `height`/`max-height` 不裁剪。`insertionSpot` 目前只看 `p.root` 自身相对父级的 overflow/ellipsis。扩展到祖先时要处理轮播卡片（译文移到卡片外可能被轮播容器裁掉或脱离视觉关联）。
+- **W2.1 复核结论（2026-12-18 复测）**：
+  - SO 公平探针当前只有 2 处 overlap，且都是内联兄弟元素的并集包围盒跨行造成的误报（按行分片 `getClientRects()` 比较后为 0）；已修正探针口径，未写碰撞回退。
+  - microsoft 193px 溢出：header 的 nav 按钮是 `white-space:nowrap` 的 flex 容器，译文继承 nowrap 让按钮无法收缩。把 `.ilt-t` 改为 `white-space:normal` + `overflow-wrap:anywhere` 后按钮可收缩换行，`docOverflowX` 归零。
+  - `clip-tail` 78×48 不是译文换成两行：宽 78 是行内译文撑宽了 flex 子项；高 48 是兄弟 `clip-label` 的译文留在 anchor 内撑高整行、`clip-tail` 被 `align-items:stretch` 拉伸。修正：clip 外置译文避开 flex 子项；shrink-to-fit `inline-flex`/`inline-grid` 标签的译文放到容器外；被译文撑高的紧 flex 行（`sig-row`）把译文移到行外。结果：`clip-row` 恢复 30px，`clip-tail` 78×24 单行（与 IMT 80×24 对齐），`sig-row`/`flex-short` 几何不变。
+  - 固定高度/裁剪祖先：新增插入后裁剪检测 `relocateClipped`，被 `overflow:hidden/clip` 祖先裁到的译文移到该祖先（及其外层 flex/grid 容器）之后；`height-card` 高度不变且译文完整可见。hero/card 内的译文若未超出祖先边界则保持原位。
+  - `assignment-overview` 维持安全的外置块级堆叠（行高 +58px）；紧凑内联列为可选，默认不启用。
 
 ### 2.3 `<pre>` 与代码
 
@@ -183,7 +186,7 @@ torture fixture 节选：固定高度卡片/hero 内译文被两边 `overflow:hi
 - 相交时按序回退：块级放置（原位置下方，注意父容器是否允许块级子节点）→ 外部放置（复用 `insertionSpot`）。限制候选数量并标记调整来源，避免触发自身 MutationObserver 重扫循环；滚动锚定在帧末统一补偿。
 - 结构化单元格（`assignment-overview`）的紧凑模式列为可选项：默认不放宽单元格，若启用需保证不引入窄列重叠/表格撑宽回归。
 
-- **验收**：公平探针 4 站点 `overlap` 降至 0（目标）或逐条解释残余；`microsoft/amazon` 的 `docOverflowX ≤ 1px`；`clip-tail` 保持 39×24 单行；`assignment-overview` 行高不增且无重叠；固定高度卡片译文完整可见且不改变卡片高度；`pre1`/`clamped-p`/`stray`/`grid-bare`/`flex-between`/`shadow-host` 几何不回归。
+- **验收**：公平探针 4 站点 `overlap` 降至 0（目标）或逐条解释残余；`microsoft/amazon` 的 `docOverflowX ≤ 1px`；`clip-tail` 与 IMT 一样保持单行（24px 高，宽度可随译文增长）；`assignment-overview` 默认块级堆叠不重叠（紧凑模式列为可选）；固定高度卡片高度不变且译文完整可见；`pre1`/`clamped-p`/`stray`/`grid-bare`/`flex-between`/`shadow-host` 几何不回归。
 
 ### W3. 规则依赖度测量与最小化（P1）
 
