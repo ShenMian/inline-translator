@@ -1,7 +1,10 @@
 import type { SiteRule } from '../lib/rules';
 
-/** Curated tweaks for high-traffic sites. The generic engine covers most sites; this only fixes edges. */
-export const BUILTIN_RULES: SiteRule[] = [
+declare const __ILT_BUILTIN_RULES__: boolean;
+
+/** Curated tweaks for high-traffic sites. The generic engine covers most sites; this only fixes edges.
+ *  Build with ILT_BUILTIN_RULES=0 to measure how much each rule contributes. */
+export const BUILTIN_RULES: SiteRule[] = !__ILT_BUILTIN_RULES__ ? [] : [
   {
     matches: ['*://*.wikipedia.org/*', '*://*.wikimedia.org/*', '*://*.wiktionary.org/*'],
     ignore: ['.mw-editsection', '.reference', '.navbox', '.vertical-navbox', '.catlinks', '.mw-jump-link', '.sistersitebox', '.noprint', '.mwe-math-element'],

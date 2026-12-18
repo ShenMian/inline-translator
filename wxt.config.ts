@@ -1,10 +1,17 @@
 import { defineConfig } from 'wxt';
 import tailwindcss from '@tailwindcss/vite';
 
+declare const process: { env: Record<string, string | undefined> };
+
 export default defineConfig({
   srcDir: 'src',
   manifestVersion: 3,
-  vite: () => ({ plugins: [tailwindcss()] }),
+  vite: () => ({
+    plugins: [tailwindcss()],
+    define: {
+      __ILT_BUILTIN_RULES__: JSON.stringify(process.env.ILT_BUILTIN_RULES !== '0'),
+    },
+  }),
   manifest: ({ browser }) => ({
     name: 'Inline Translator',
     description: 'A lean inline web page translator',

@@ -37,3 +37,17 @@ false positives). Keep its numbers separate from the `ovlp` column produced by `
 
 `torture.html` complements the main fixture with fixed-height cards/hero, sticky bars, chip rows,
 fixed buttons, vertical text, absolute overlays, and shadow DOM.
+
+## Rule dependency measurement (W3)
+
+Build a no-built-in-rules variant and compare the same sites/fixtures:
+
+```sh
+$env:ILT_BUILTIN_RULES = '0'; npm run build     # PowerShell; use ILT_BUILTIN_RULES=0 in POSIX shells
+node tests/compare/fixture-compare.mjs
+node tests/compare/runner.mjs ilt
+npm run build                                   # restore the normal build
+```
+
+`fixture-compare.mjs` is site-rule independent (localhost matches no built-in rule); real-site
+runs quantify each rule's contribution before deleting or keeping it.
