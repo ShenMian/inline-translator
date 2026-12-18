@@ -7,7 +7,7 @@ import { INLINE_LEVEL_DISPLAYS, textCarrier } from './walk';
 // Translation typography matches the original: all text properties inherit; no dimming or
 // weight resets. Decorative themes are opt-in.
 const BASE_CSS = `
-.ilt-t{display:inline;unicode-bidi:isolate;font:inherit;color:inherit;letter-spacing:inherit;word-spacing:inherit;text-align:inherit;text-transform:inherit;text-indent:inherit;border:0;background:none;float:none;position:static;width:auto;height:auto;margin:0;padding:0;white-space:inherit;overflow-wrap:break-word;}
+.ilt-t{display:inline;unicode-bidi:isolate;font:inherit;color:inherit;letter-spacing:inherit;word-spacing:inherit;text-align:inherit;text-transform:inherit;text-indent:inherit;border:0;background:none;float:none;position:static;width:auto;height:auto;margin:0;padding:0;white-space:normal;overflow-wrap:anywhere;}
 .ilt-g{display:inline;font:inherit;color:inherit;}
 .ilt-i{unicode-bidi:isolate;}
 .ilt-t.ilt-block{display:block;margin-top:.3em;}
@@ -247,7 +247,31 @@ function insertionSpot(p: Paragraph): { parent: Node; after: Node } | null {
   ) {
     const cs = winOf(root).getComputedStyle(root);
     if (CLIP_OVERFLOWS.has(cs.overflowX) || CLIP_OVERFLOWS.has(cs.overflowY) || cs.textOverflow === 'ellipsis') {
+      // A clipped root that is itself a flex/grid item would grow its flex-item parent when the
+      // wrapper is inserted inside it; keep the wrapper as a sibling slot next to that item instead.
+      const grand = parentEl.parentElement;
+      if (grand && grand !== root.ownerDocument?.body && FLEX_DISPLAYS.has(winOf(grand).getComputedStyle(grand).display)) {
+        return { parent: grand, after: parentEl };
+      }
       return { parent: parentEl, after: root };
+    }
+  }
+  // Shrink-to-fit inline-flex/inline-grid labels (chips, status badges) would resize themselves
+  // if the translation lived inside them; put it right next to the label instead.
+  const rootCs = winOf(root).getComputedStyle(root);
+  if (!inInlineUi(root) && !inChrome(root)) {
+    if ((rootCs.display === 'inline-flex' || rootCs.display === 'inline-grid') && parentEl) {
+      return { parent: parentEl, after: root };
+    }
+    let up = root.parentElement;
+    for (let i = 0; up && i < 2; i++, up = up.parentElement) {
+      const d = winOf(up).getComputedStyle(up).display;
+      if (d === 'inline-flex' || d === 'inline-grid') {
+        const upParent = up.parentElement;
+        if (upParent) return { parent: upParent, after: up };
+        break;
+      }
+      if (!FLEX_DISPLAYS.has(d)) break;
     }
   }
   return { parent, after: p.anchor };
@@ -346,6 +370,63 @@ export function removePending(p: Paragraph): void {
   p.pending = undefined;
 }
 
+/** If the wrapper landed inside a clipping ancestor (fixed-height card/hero, carousel slide),
+ *  move it right after that ancestor (and outside its flex/grid container) so it stays visible.
+ *  Runs only after an overflow:hidden/clip ancestor is actually found, avoiding layout reads for
+ *  the common unclipped case. */
+function relocateClipped(w: HTMLElement): void {
+  const doc = w.ownerDocument ?? document;
+  const body = doc.body;
+  const html = doc.documentElement;
+  if (!body || !html) return;
+  for (let step = 0; step < 3; step++) {
+    let cur = w.parentElement;
+    let depth = 0;
+    let hasClipAncestor = false;
+    while (cur && cur !== body && cur !== html && depth < 6) {
+      const cs = winOf(cur).getComputedStyle(cur);
+      if (CLIP_OVERFLOWS.has(cs.overflowX) || CLIP_OVERFLOWS.has(cs.overflowY)) {
+        hasClipAncestor = true;
+        break;
+      }
+      cur = cur.parentElement;
+      depth++;
+    }
+    if (!hasClipAncestor) return;
+    const wr = w.getBoundingClientRect();
+    let culprit: Element | null = null;
+    let p: Element | null = cur;
+    let d = 0;
+    while (p && p !== body && p !== html && d < 6) {
+      const cs = winOf(p).getComputedStyle(p);
+      const clipX = CLIP_OVERFLOWS.has(cs.overflowX);
+      const clipY = CLIP_OVERFLOWS.has(cs.overflowY);
+      if (clipX || clipY) {
+        const r = p.getBoundingClientRect();
+        if (
+          (clipY && (wr.bottom > r.bottom + 1 || wr.top < r.top - 1)) ||
+          (clipX && (wr.right > r.right + 1 || wr.left < r.left - 1))
+        ) {
+          culprit = p;
+          break;
+        }
+      }
+      p = p.parentElement;
+      d++;
+    }
+    if (!culprit) return;
+    let target = culprit;
+    while (target.parentElement && target.parentElement !== body && target.parentElement !== html) {
+      const pd = winOf(target.parentElement).getComputedStyle(target.parentElement).display;
+      if (FLEX_DISPLAYS.has(pd)) target = target.parentElement;
+      else break;
+    }
+    const targetParent = target.parentElement;
+    if (!targetParent) return;
+    targetParent.insertBefore(w, target.nextSibling);
+  }
+}
+
 export function renderTranslation(p: Paragraph, nodes: Node[], lang: string, blockSel = '', inlineSel = ''): void {
   removeWrapper(p);
   const spot = insertionSpot(p);
@@ -391,7 +472,17 @@ export function renderTranslation(p: Paragraph, nodes: Node[], lang: string, blo
     }
   }
   unclampAncestors(p);
-  if (after === p.anchor && inline && needsSlotGroup(p, parent)) {
+  const grouped = after === p.anchor && inline && needsSlotGroup(p, parent);
+  let flexBox: Element | null = null;
+  let flexBaseline: { height: number; scrollWidth: number } | null = null;
+  if (inline && !grouped && !inInlineUi(p.root) && !inChrome(p.root)) {
+    const fp = p.root.parentElement;
+    if (fp && FLEX_DISPLAYS.has(winOf(fp).getComputedStyle(fp).display)) {
+      flexBox = fp;
+      flexBaseline = { height: fp.getBoundingClientRect().height, scrollWidth: fp.scrollWidth };
+    }
+  }
+  if (grouped) {
     const g = doc.createElement('font');
     g.className = GROUP_CLASS;
     parent.insertBefore(g, p.nodes[0]!);
@@ -400,6 +491,25 @@ export function renderTranslation(p: Paragraph, nodes: Node[], lang: string, blo
     p.group = g;
   } else {
     parent.insertBefore(w, after.nextSibling);
+    relocateClipped(w);
+    // A tight flex/grid row (fixed width signature line, toolbar) must not grow taller because
+    // its short labels got inline translations; move the wrapper right after that row instead.
+    if (flexBox && flexBaseline && flexBox.contains(w) && w.isConnected) {
+      const grewHeight = flexBox.getBoundingClientRect().height > flexBaseline.height + 2;
+      const overflowX = flexBox.scrollWidth > flexBox.clientWidth + 2 && flexBox.scrollWidth > flexBaseline.scrollWidth + 2;
+      if (grewHeight || overflowX) {
+        const doc2 = winOf(flexBox).document;
+        const body = doc2.body;
+        const html = doc2.documentElement;
+        let target: Element = flexBox;
+        while (target.parentElement && target.parentElement !== body && target.parentElement !== html) {
+          if (FLEX_DISPLAYS.has(winOf(target.parentElement).getComputedStyle(target.parentElement).display)) target = target.parentElement;
+          else break;
+        }
+        const tp = target.parentElement;
+        if (tp) tp.insertBefore(w, target.nextSibling);
+      }
+    }
   }
   p.wrapper = w;
 }

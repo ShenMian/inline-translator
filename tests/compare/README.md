@@ -32,7 +32,8 @@ node tests/compare/analyze.mjs                    # totals: docOverflowX clamped
 
 `probe-layout-fair.mjs` measures the effective rect (descendant union when the outer wrapper is
 zero-sized), strict block-in-inline and sibling overlaps (> 4px both axes and > 30% of the smaller
-rect). Keep its numbers separate from the `ovlp` column produced by `runner.mjs`.
+fragment rect; inline boxes are compared per line fragment so wrapped inline siblings are not
+false positives). Keep its numbers separate from the `ovlp` column produced by `runner.mjs`.
 
 `torture.html` complements the main fixture with fixed-height cards/hero, sticky bars, chip rows,
 fixed buttons, vertical text, absolute overlays, and shadow DOM.

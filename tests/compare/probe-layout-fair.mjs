@@ -32,6 +32,7 @@ for (const ext of ['ilt', 'imt']) {
           const all = Array.from(document.querySelectorAll(sel)).filter(
             (e) => !e.parentElement?.closest(sel),
           );
+          const toBox = (q) => ({ left: q.left, top: q.top, right: q.right, bottom: q.bottom, width: q.width, height: q.height });
           const eff = (w) => {
             const r = w.getBoundingClientRect();
             if (r.width && r.height) return r;
@@ -44,6 +45,16 @@ for (const ext of ['ilt', 'imt']) {
                 : { left: q.left, top: q.top, right: q.right, bottom: q.bottom };
             }
             return box ? { ...box, width: box.right - box.left, height: box.bottom - box.top } : null;
+          };
+          // Inline boxes that wrap across lines have a union bounding box that covers unrelated
+          // lines; compare actual line fragments instead so normal flow isn't counted as overlap.
+          const fragments = (el, fallback) => {
+            const cs = getComputedStyle(el);
+            if (cs.display.startsWith('inline') && cs.display !== 'inline-block' && cs.display !== 'inline-flex' && cs.display !== 'inline-grid' && cs.display !== 'inline-table') {
+              const parts = Array.from(el.getClientRects()).filter((q) => q.width > 1 && q.height > 1).map(toBox);
+              if (parts.length) return parts;
+            }
+            return fallback ? [toBox(fallback)] : [];
           };
           let zeroOuter = 0;
           let noRect = 0;
@@ -76,13 +87,25 @@ for (const ext of ['ilt', 'imt']) {
               p = p.parentElement;
             }
             if (pa) {
+              const wParts = fragments(w, raw.width && raw.height ? raw : r);
+              let hit = false;
               for (const sib of pa.children) {
                 if (sib === w || sib.contains(w) || w.contains(sib)) continue;
                 const sr = sib.getBoundingClientRect();
                 if (!sr.width || !sr.height) continue;
-                const ox = Math.min(r.right, sr.right) - Math.max(r.left, sr.left);
-                const oy = Math.min(r.bottom, sr.bottom) - Math.max(r.top, sr.top);
-                if (ox > 4 && oy > 4 && ox * oy > 0.3 * Math.min(r.width * r.height, sr.width * sr.height)) {
+                const sParts = fragments(sib, sr);
+                for (const wp of wParts) {
+                  for (const sp of sParts) {
+                    const ox = Math.min(wp.right, sp.right) - Math.max(wp.left, sp.left);
+                    const oy = Math.min(wp.bottom, sp.bottom) - Math.max(wp.top, sp.top);
+                    if (ox > 4 && oy > 4 && ox * oy > 0.3 * Math.min(wp.width * wp.height, sp.width * sp.height)) {
+                      hit = true;
+                      break;
+                    }
+                  }
+                  if (hit) break;
+                }
+                if (hit) {
                   overlap++;
                   break;
                 }

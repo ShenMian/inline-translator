@@ -334,10 +334,13 @@ def run_fixture(page):
     clip = page.evaluate(
         """() => {
             const el = document.getElementById('clip-label');
-            const w = el.parentElement.querySelector(':scope > .ilt-t');
+            const anchor = el.parentElement;
+            const w = anchor.nextElementSibling && anchor.nextElementSibling.classList.contains('ilt-t')
+                ? anchor.nextElementSibling
+                : anchor.querySelector(':scope > .ilt-t');
             return {
                 inside: el.querySelectorAll('.ilt-t').length,
-                outside: !!w && w.previousElementSibling === el,
+                outside: !!w && (w.previousElementSibling === el || w.previousElementSibling === anchor),
                 text: w ? w.textContent : '',
                 rerenders: window.__clipRerenders,
             };
@@ -352,10 +355,13 @@ def run_fixture(page):
     clip_after = page.evaluate(
         """() => {
             const el = document.getElementById('clip-label');
-            const w = el.parentElement.querySelector(':scope > .ilt-t');
+            const anchor = el.parentElement;
+            const w = anchor.nextElementSibling && anchor.nextElementSibling.classList.contains('ilt-t')
+                ? anchor.nextElementSibling
+                : anchor.querySelector(':scope > .ilt-t');
             return {
                 inside: el.querySelectorAll('.ilt-t').length,
-                outside: !!w && w.previousElementSibling === el,
+                outside: !!w && (w.previousElementSibling === el || w.previousElementSibling === anchor),
                 rerenders: window.__clipRerenders,
             };
         }"""
