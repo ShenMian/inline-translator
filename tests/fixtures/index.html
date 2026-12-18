@@ -103,6 +103,23 @@ Second line of a multi-line social post.</div>
 </div>
 <div id="shell"><header>Shell header</header><span id="stray">Stray top-level UI text must not translate.</span><p id="shell-p">Nested content inside shell still translates.</p></div>
 <p id="long"></p>
+<div id="sig-row" style="display:flex;align-items:center;gap:4px;width:180px;font-size:12px;border:1px solid #eee">
+  <span>answered</span><span>edited</span><span id="sig-time">Dec 18 at 14:00</span>
+</div>
+<div id="nowrap-card" style="width:180px;white-space:nowrap;overflow:hidden;border:1px solid #ccc">Subscription status: active</div>
+<div id="flex-short" style="display:inline-flex;justify-content:space-between;gap:12px;border:1px solid #ccc;padding:2px 6px">
+  <span>Status</span><span id="fs-val" translate="no">Open</span>
+</div>
+<div id="height-card" style="height:64px;overflow:hidden;border:1px solid #ccc;padding:6px">
+  <h4 style="margin:0">Release notes</h4>
+  <p id="height-card-p">Summary text inside a fixed-height card that will be clipped once translated.</p>
+</div>
+<pre id="pre-mixed">Usage: tool [OPTIONS] FILE
+
+This prose paragraph explains how the tool converts the given input file.
+
+<span style="color:#c00">const x = 1;</span> // highlighted code line</pre>
+<div id="rtl-mixed" dir="rtl" style="text-align:right;border:1px solid #eee">مرحبا <b>بالعالم</b> and some English words mixed in.</div>
 <script>
   const host = document.getElementById('shadow-host');
   const sr = host.attachShadow({ mode: 'open' });

@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Layout torture fixture</title>
+<style>
+  body { font: 16px/1.5 system-ui, sans-serif; max-width: 900px; margin: 20px auto; padding: 0 16px; }
+  p, h1, h2, h3 { margin: 6px 0; }
+  .hero { position: relative; height: 220px; background: #eef2ff; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+  .hero h1 { position: absolute; top: 50px; left: 0; right: 0; text-align: center; font-size: 52px; line-height: 1.05; margin: 0; }
+  .hero .art { width: 160px; height: 160px; border-radius: 50%; background: radial-gradient(circle at 30% 30%, #fb7185, #7c3aed); }
+  .sticky { position: sticky; top: 0; background: #fff; z-index: 5; border-bottom: 1px solid #ddd; padding: 6px 0; }
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+  .card { height: 120px; border: 1px solid #ccc; padding: 8px; overflow: hidden; }
+  .chip-row { display: flex; gap: 6px; flex-wrap: nowrap; overflow: hidden; border: 1px solid #ddd; padding: 4px; }
+  .chip { flex: 0 0 auto; border: 1px solid #999; border-radius: 10px; padding: 2px 8px; white-space: nowrap; }
+  .btn-fixed { width: 130px; height: 32px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  table { border-collapse: collapse; }
+  td { border: 1px solid #ccc; padding: 6px; }
+  td.k { white-space: nowrap; font-weight: 700; }
+  .vertical { writing-mode: vertical-rl; height: 180px; border: 1px solid #aaa; padding: 4px; }
+  .pos-wrap { position: relative; height: 80px; border: 1px solid #ccc; }
+  .abs-tip { position: absolute; top: 8px; left: 8px; background: #000; color: #fff; padding: 4px 8px; }
+  .unbreakable { width: 240px; border: 1px solid #ccc; }
+  .rtl { direction: rtl; text-align: right; border: 1px solid #eee; }
+  .nowrap-row { display: flex; align-items: center; justify-content: space-between; border: 1px solid #ccc; padding: 2px 8px; white-space: nowrap; }
+  .badge { display: inline-block; max-width: 90px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: #ffe4e6; }
+  .icon::before { content: "★ "; }
+  dl { margin: 6px 0; }
+  dt { font-weight: 700; }
+  dd { margin: 0 0 6px 24px; }
+  figure { margin: 6px 0; }
+  figcaption { color: #555; }
+  blockquote { margin: 6px 0; padding: 4px 12px; border-left: 3px solid #999; }
+  .clamp2 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .ellipsis { width: 240px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .inl { display: inline; }
+</style>
+</head>
+<body>
+
+<div class="hero" id="hero">
+  <div class="art" id="hero-art"></div>
+  <h1 id="hero-title">Build something great today</h1>
+</div>
+
+<div class="sticky" id="sticky-bar">Sticky navigation bar with <a href="#" id="sticky-link">Docs</a> and <span id="sticky-kbd">Ctrl+K</span></div>
+
+<div class="grid" id="card-grid">
+  <div class="card" id="card1"><h3 id="card1-title">Card title one</h3><p id="card1-body">Some body text inside a fixed-height card that could overflow once translated into Chinese.</p></div>
+  <div class="card" id="card2"><h3 id="card2-title">Card title two</h3><p id="card2-body">Another card whose content is deliberately longer than the box so clipping behavior shows up.</p></div>
+  <div class="card" id="card3"><h3 id="card3-title">Card title three</h3><p id="card3-body">Short card.</p></div>
+</div>
+
+<div class="chip-row" id="chip-row">
+  <span class="chip" id="chip1">First chip</span>
+  <span class="chip" id="chip2">Second chip</span>
+  <span class="chip" id="chip3">Third chip</span>
+  <span class="chip" id="chip4">Fourth chip</span>
+</div>
+
+<p><button class="btn-fixed" id="fixed-btn">Open settings</button> <span class="badge" id="badge">very-long-badge-text</span></p>
+
+<table id="kv-table">
+  <tr><td class="k" id="k1">Status</td><td id="v1">Operational</td></tr>
+  <tr><td class="k" id="k2">Region</td><td id="v2">Europe West</td></tr>
+</table>
+
+<div class="vertical" id="vertical-text">Vertical text layout test with a longer sentence.</div>
+
+<div class="pos-wrap" id="pos-wrap">
+  <div class="abs-tip" id="abs-tip">Absolute tip text</div>
+  <p id="pos-p">Paragraph under an absolute overlay.</p>
+</div>
+
+<div class="unbreakable" id="unbreakable"><span id="unbreakable-word">Supercalifragilisticexpialidocious</span> and normal words.</div>
+
+<p class="rtl" id="rtl-mixed">مرحبا بالعالم <b id="rtl-bold">bold part</b> and some English words mixed in.</p>
+
+<div class="nowrap-row" id="nowrap-row"><span id="nowrap-label">Available balance</span><span id="nowrap-value">$1,234.56</span></div>
+
+<p id="icon-line"><span class="icon" id="icon-span">Starred item with icon</span></p>
+
+<dl>
+  <dt id="dt1">Definition term</dt>
+  <dd id="dd1">Definition description that is long enough to wrap onto more than one line in the available width.</dd>
+</dl>
+
+<figure>
+  <figcaption id="figcap">Figure caption describing the image below.</figcaption>
+</figure>
+
+<blockquote id="quote">A quoted sentence that is long enough to wrap across multiple lines inside the quotation block.</blockquote>
+
+<p class="clamp2" id="clamp2">This paragraph is clamped to two lines and its translation will be much longer, so the second line of the translation would be cut off without unclamping. Extra words to make sure it overflows. More extra words.</p>
+
+<div class="ellipsis" id="ellipsis-box">A long single line that gets ellipsized by its container width.</div>
+
+<p id="inline-mixed">Here <b id="im-b">bold</b> and <code id="im-code">code()</code> and <a id="im-a" href="#">a link</a> appear inside one sentence.</p>
+
+<p id="no-space">HTML<span id="ns-span">CSS</span>JavaScript</p>
+
+<div id="shadow2"></div>
+
+<script>
+  const host = document.getElementById('shadow2');
+  const sr = host.attachShadow({ mode: 'open' });
+  sr.innerHTML = '<style>p{color:#333}</style><div class="card" style="height:60px;border:1px solid #999"><p id="shadow2-p">Shadow paragraph inside a fixed-height card.</p></div>';
+</script>
+</body>
+</html>
