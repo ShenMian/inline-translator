@@ -1,10 +1,11 @@
 import type { SiteRule } from '../lib/rules';
 
 declare const __ILT_BUILTIN_RULES__: boolean;
+declare const __ILT_RULES_OFF__: number[];
 
 /** Curated tweaks for high-traffic sites. The generic engine covers most sites; this only fixes edges.
- *  Build with ILT_BUILTIN_RULES=0 to measure how much each rule contributes. */
-export const BUILTIN_RULES: SiteRule[] = !__ILT_BUILTIN_RULES__ ? [] : [
+ *  Build with ILT_BUILTIN_RULES=0 (all off) or ILT_RULES_OFF=1,4 (by index) to measure contributions. */
+const ALL_RULES: SiteRule[] = [
   {
     matches: ['*://*.wikipedia.org/*', '*://*.wikimedia.org/*', '*://*.wiktionary.org/*'],
     ignore: ['.mw-editsection', '.reference', '.navbox', '.vertical-navbox', '.catlinks', '.mw-jump-link', '.sistersitebox', '.noprint', '.mwe-math-element'],
@@ -87,3 +88,7 @@ export const BUILTIN_RULES: SiteRule[] = !__ILT_BUILTIN_RULES__ ? [] : [
     css: "[class*='h-[40px]']{height:unset !important;}",
   },
 ];
+
+export const BUILTIN_RULES: SiteRule[] = !__ILT_BUILTIN_RULES__
+  ? []
+  : ALL_RULES.filter((_, i) => !__ILT_RULES_OFF__.includes(i));

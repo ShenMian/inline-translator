@@ -10,6 +10,12 @@ export default defineConfig({
     plugins: [tailwindcss()],
     define: {
       __ILT_BUILTIN_RULES__: JSON.stringify(process.env.ILT_BUILTIN_RULES !== '0'),
+      __ILT_RULES_OFF__: JSON.stringify(
+        (process.env.ILT_RULES_OFF ?? '')
+          .split(',')
+          .map((s) => Number(s.trim()))
+          .filter((n) => Number.isInteger(n) && n >= 0),
+      ),
     },
   }),
   manifest: ({ browser }) => ({

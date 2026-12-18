@@ -49,5 +49,13 @@ node tests/compare/runner.mjs ilt
 npm run build                                   # restore the normal build
 ```
 
+To attribute a single rule, disable it by index (order of `BUILTIN_RULES` in `src/rules/builtin.ts`):
+
+```sh
+$env:ILT_RULES_OFF = '1,7'; npm run build
+node tests/compare/runner.mjs ilt
+npm run build
+```
+
 `fixture-compare.mjs` is site-rule independent (localhost matches no built-in rule); real-site
 runs quantify each rule's contribution before deleting or keeping it.
