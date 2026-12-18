@@ -12,11 +12,7 @@ const ALL_RULES: SiteRule[] = [
   },
   {
     matches: ['*://github.com/*', '*://*.github.com/*'],
-    ignore: [
-      'nav', '.Header', '.AppHeader', '.footer', '.blob-wrapper', '.highlight', '.js-blob-code',
-      '.commit-tease', '.react-blob-print-hide', '[data-testid="code-cell"]', '.BorderGrid',
-      '.react-directory-filename-column', '[id^="DndDescribedBy-"]', '[id^="DndLiveRegion-"]',
-    ],
+    ignore: ['nav', '.footer', '.highlight', '.react-directory-filename-column'],
     keep: ['a:has(code)', '.markdown-body code'],
   },
   {

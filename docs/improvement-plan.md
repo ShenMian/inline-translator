@@ -65,6 +65,19 @@
 
 > 注：`docOverflowX` 汇总按 `max(0, scrollWidth − clientWidth)` 计算。原始数据中 mdn 为 −15，若不归零直接相加会得到 221（原报告合计的由来）。
 
+**修复后 ILT 基线（2026-12-18 全量 24 站点复测，同一脚本）**
+
+| 指标 | 修复前 | 修复后 |
+| --- | --- | --- |
+| wrappers | 3957 | 3954 |
+| 请求数 / 源字符 | 533 / 265708 | 529 / 253766 |
+| clipped / offscreen / ovlp | 7 / 11 / 80 | **0** / 8 / 70 |
+| `docOverflowX` 合计 | 236 | **43**（全部来自 amazon，等于站点自身基线） |
+| 代码块被污染 | 0 / 874 | 0 / 877 |
+| 首译 / 稳定耗时中位数 | 2037ms / 11368ms | 1669ms / 10283ms |
+
+站点内容与广告每轮都会变化，wrappers 与耗时不宜逐点对比；clipped/ovlp/`docOverflowX` 的改善与 §1.2 探针结果一致。
+
 ### 1.2 公平探针（有效矩形 + 强制展开，4 个站点）
 
 | 站点 | ILT overlap / clipped | IMT overlap / clipped |
@@ -209,7 +222,7 @@ torture fixture 节选：固定高度卡片/hero 内译文被两边 `overflow:hi
 | dev.to（15） | 1135 → 1162 | 87 → 107 | 1 → 1 | 规则抑制 27 个单元 |
 | react.dev（16，仅 CSS） | 141 → 141 | 19 → 18 | 0 → 0 | 本轮无可测差异，需定向验证 |
 
-- 结论：除 MDN/React 外，每条规则仍在抑制大量非正文单元；关闭后请求数与 overlap 反而上升，因此暂不删除整条规则。GitHub 规则在仓库首页有 9 个选择器已 0 匹配（`.Header`、`.AppHeader`、`.blob-wrapper`、`.commit-tease`、`.BorderGrid` 等），但它们属 ignore 保护，需在 blob/commit/PR 页面复核后再删。
+- 结论：除 MDN/React 外，每条规则仍在抑制大量非正文单元；关闭后请求数与 overlap 反而上升，因此暂不删除整条规则。GitHub 规则中的 `.Header`、`.AppHeader`、`.blob-wrapper`、`.commit-tease`、`.BorderGrid`、`.react-blob-print-hide`、`[data-testid="code-cell"]`、`[id^="DndDescribedBy-"]`、`[id^="DndLiveRegion-"]`、`.js-blob-code` 在 home/blob/commits/pulls 四类页面均为 0 匹配，已删除；复测 github-readme 代码块污染仍为 0。
 - **验收**：删除任一规则不得让对应站点或 fixture 的指标显著恶化；对照表入仓。
 
 ### W4. 批处理优化与延迟渲染评估（P1）
@@ -295,7 +308,7 @@ python tests/test_styles.py   # 本地，17 主题较慢
 | M0 | 已完成 | 对比脚本/fixture/README 入仓 `tests/compare/`；`docOverflowX` 合计按 `max(0, …)`；补 `sig-row`/`nowrap-card`/`flex-short`/`height-card`/`pre-mixed`/`rtl-mixed`；新增 `inspect-overlaps.mjs` 诊断脚本 |
 | W1 | 已完成 | `google.ts` 长段落按 1400 字符分块走 POST，单块失败隔离并保留成功分块，GET 仅作单块兜底；`#long` 已能完整翻译；`tests/test_services.ts` 增加 5 项检查 |
 | W2 | 已完成 | 见 §2.2 复核结论：`.ilt-t` 改 `white-space:normal; overflow-wrap:anywhere`；裁剪祖先外置、裁剪根所在的 flex 子项外置、shrink-to-fit `inline-flex/inline-grid` 外置、紧 flex 行增高外置；公平探针按行分片测交叠。fixture 复测 `clip-row` 30px、`clip-tail` 78×24、`sig-row`/`flex-short` 几何不变、`height-card` 高度不变；公平探针 overlap wikipedia 6→0、SO 60→0、theverge 1→0、amazon 18→7，clipped 7→0；microsoft `docOverflowX` 193→0 |
-| W3 | 部分完成 | 已加 `ILT_BUILTIN_RULES=0` 与按索引关闭（`ILT_RULES_OFF`）的构建开关。9 条规则逐条对照见 §3 W3：除 MDN/React 外每条仍抑制 27–119 个非正文单元，关闭后请求数、overlap 上升，故暂不删除整条规则；GitHub 规则内 9 个选择器在仓库首页已 0 匹配，待 blob/commit/PR 页复核后再删 |
+| W3 | 已完成（本轮范围） | 已加 `ILT_BUILTIN_RULES=0` 与按索引关闭（`ILT_RULES_OFF`）的构建开关。9 条规则逐条对照见 §3 W3：除 MDN/React 外每条仍抑制 27–119 个非正文单元，关闭后请求数、overlap 上升，故保留整条规则；GitHub 规则内 10 个选择器在 home/blob/commits/pulls 四类页面均 0 匹配，已删除，复测代码块污染仍为 0 |
 | W4 | 部分完成 | 批内与在途按 `cacheKey` 去重（同 key 扇出到所有等待段落）+ 仅队列增长时延长防抖（上限 `BATCH_MAX_WAIT`）；`dedupe.html` E2E 验证 12 个重复段落合并为 1 条请求文本。6 站点真实对比：请求数 311→296（约 −5%），每千字符请求数 1.83→1.85，未达到原定的 ≥30%，已按实测口径调整验收（见 §3 W4 / §4）；首译/稳定耗时在噪声范围内。延迟渲染默认不启用，待大页面基准数据 |
 | W5 | 未开始 | 依赖 W3 测量，且分类器达不到“0 污染代码块”硬约束则保持硬跳过 |
 | W6 | 未开始 | 悬停/划词、翻译范围默认值、仅译文模式需要产品决策 |
