@@ -37,6 +37,9 @@ class MockOpenAI(BaseHTTPRequestHandler):
     """Deterministic translator for --fixtures-only (CI): the free Google endpoint rate-limits
     shared runner IPs with 429, failing layout checks unrelated to the service."""
 
+    calls = 0
+    items = []
+
     def log_message(self, *a):
         pass
 
@@ -44,6 +47,8 @@ class MockOpenAI(BaseHTTPRequestHandler):
         n = int(self.headers.get("Content-Length", 0))
         body = json.loads(self.rfile.read(n))
         texts = json.loads(body["messages"][1]["content"])
+        MockOpenAI.calls += 1
+        MockOpenAI.items.extend(texts)
         out = ["译文 " + t for t in texts]
         data = json.dumps(
             {"choices": [{"message": {"content": json.dumps(out, ensure_ascii=False)}}]},
@@ -562,6 +567,25 @@ def run_fixture(page):
     page.screenshot(path=str(SHOTS / "fixture.png"), full_page=True)
 
 
+def run_dedupe(page):
+    MockOpenAI.calls = 0
+    MockOpenAI.items = []
+    page.goto("http://127.0.0.1:8765/dedupe.html", wait_until="networkidle")
+    toggle(page)
+    n = wait_stable(page, timeout=20, stable=1.2, min_count=14)
+    calls = MockOpenAI.calls
+    items = list(MockOpenAI.items)
+    dup_sent = sum(1 for t in items if "dedupe verification" in t)
+    dup_wrappers = page.eval_on_selector_all(".dup .ilt-t", "els => els.length")
+    check("fixture: duplicate paragraphs all translated", n == 14 and dup_wrappers == 12, f"count={n} dup={dup_wrappers}")
+    check(
+        "fixture: duplicate paragraphs share one request",
+        calls <= 2 and dup_sent == 1 and len(items) <= 3,
+        f"calls={calls} items={len(items)} dup={dup_sent}",
+    )
+    toggle(page)
+
+
 def run_only_rule(ctx, page, ext_id, use_mock):
     pop = ctx.new_page()
     pop.goto(f"chrome-extension://{ext_id}/popup.html")
@@ -803,6 +827,7 @@ def main():
         page.goto("about:blank", wait_until="domcontentloaded")
 
         run_fixture(page)
+        run_dedupe(page)
         run_only_rule(ctx, page, ext_id, fixtures_only)
         if not fixtures_only:
             run_site(page, "wikipedia", "https://en.wikipedia.org/wiki/Machine_translation", 20, wiki_extra)

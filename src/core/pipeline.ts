@@ -44,6 +44,8 @@ export class Pipeline {
   private firstQueuedAt = 0;
   private inflight = 0;
   private inflightCtrls = new Set<AbortController>();
+  /** Unique cache keys currently on the wire → every paragraph waiting on that key. */
+  private inflightKeys = new Map<string, Set<Paragraph>>();
 
   private attempts = new WeakMap<Paragraph, number>();
   private failed = new Set<Paragraph>();
@@ -79,6 +81,7 @@ export class Pipeline {
     this.retryScheduled = 0;
     for (const c of this.inflightCtrls) c.abort();
     this.inflightCtrls.clear();
+    this.inflightKeys.clear();
     this.failed.clear();
     this.attempts = new WeakMap();
     this.lastError = '';
@@ -132,16 +135,32 @@ export class Pipeline {
       this.scheduleRender(p, cached);
       return;
     }
+    const waiters = this.inflightKeys.get(key);
+    if (waiters) {
+      waiters.add(p);
+      this.showPending(p);
+      this.host.wrappers.add(p);
+      return;
+    }
     this.queue.push(p);
     this.queueChars += p.rich.length;
     this.showPending(p);
     this.host.wrappers.add(p);
     if (this.queue.length === 1 && this.inflight === 0) this.host.emitStatus();
-    if (!this.firstQueuedAt) this.firstQueuedAt = Date.now();
-    if (this.queue.length >= BATCH_ITEMS || this.queueChars >= BATCH_CHARS || Date.now() - this.firstQueuedAt >= BATCH_MAX_WAIT) {
+    const now = Date.now();
+    if (!this.firstQueuedAt) this.firstQueuedAt = now;
+    if (this.queue.length >= BATCH_ITEMS || this.queueChars >= BATCH_CHARS || now - this.firstQueuedAt >= BATCH_MAX_WAIT) {
       this.flush();
-    } else if (!this.flushTimer) {
-      this.flushTimer = setTimeout(() => this.flush(), BATCH_DELAY);
+    } else {
+      // Debounce flushes only while more units keep arriving, capped by BATCH_MAX_WAIT so a
+      // single short page still flushes after BATCH_DELAY.
+      const remain = this.firstQueuedAt + BATCH_MAX_WAIT - now;
+      if (remain <= 0) {
+        this.flush();
+      } else {
+        if (this.flushTimer) clearTimeout(this.flushTimer);
+        this.flushTimer = setTimeout(() => this.flush(), Math.min(BATCH_DELAY, remain));
+      }
     }
   }
 
@@ -220,27 +239,49 @@ export class Pipeline {
     this.inflightCtrls.add(ctrl);
     const to = this.host.settings.targetLang;
     const serviceId = this.host.service.id;
+    // Collapse identical units inside the batch and register their keys so duplicates arriving
+    // while the request is in flight join the same waiter set instead of sending another request.
+    const entries: { key: string; text: string; paras: Set<Paragraph> }[] = [];
+    const byKey = new Map<string, (typeof entries)[number]>();
+    for (const p of batch) {
+      const key = cacheKey(serviceId, to, p.rich);
+      let entry = byKey.get(key);
+      if (!entry) {
+        entry = { key, text: p.rich, paras: new Set() };
+        byKey.set(key, entry);
+        entries.push(entry);
+      }
+      entry.paras.add(p);
+    }
+    for (const entry of entries) this.inflightKeys.set(entry.key, entry.paras);
+    const takeWaiters = (key: string, fallback: Set<Paragraph>): Set<Paragraph> => {
+      const set = this.inflightKeys.get(key) ?? fallback;
+      if (this.inflightKeys.get(key) === set) this.inflightKeys.delete(key);
+      return set;
+    };
     this.host.service
-      .translate(batch.map((p) => p.rich), to, ctrl.signal)
+      .translate(entries.map((e) => e.text), to, ctrl.signal)
       .then((results) => {
         results.forEach((tr, i) => {
-          const p = batch[i];
-          if (!p) return;
+          const entry = entries[i];
+          if (!entry) return;
+          const paras = takeWaiters(entry.key, entry.paras);
           // Empty result = this unit failed while its siblings may have succeeded; retry it alone
           if (!tr) {
             this.lastError = 'Translation service returned an empty result.';
             this.lastErrorRetryable = true;
-            this.handleItemFailure(p, true);
+            for (const p of paras) this.handleItemFailure(p, true);
             return;
           }
-          cacheSet(cacheKey(serviceId, to, p.rich), tr);
-          this.scheduleRender(p, tr);
+          cacheSet(entry.key, tr);
+          for (const p of paras) this.scheduleRender(p, tr);
         });
         // A short response leaves the tail unaddressed; retry those units instead of dropping them
-        for (let i = results.length; i < batch.length; i++) {
+        for (let i = results.length; i < entries.length; i++) {
+          const entry = entries[i]!;
           this.lastError = 'Translation service returned fewer results than requested.';
           this.lastErrorRetryable = true;
-          this.handleItemFailure(batch[i]!, true);
+          for (const p of takeWaiters(entry.key, entry.paras)) this.handleItemFailure(p, true);
         }
       })
       .catch((e) => {
@@ -251,9 +292,14 @@ export class Pipeline {
         this.lastError = e instanceof Error ? e.message : String(e);
         this.lastErrorRetryable = retryable;
         console.warn('[ilt] translate failed:', e);
-        for (const p of batch) this.handleItemFailure(p, retryable, retryAfterMs);
+        for (const entry of entries) {
+          for (const p of takeWaiters(entry.key, entry.paras)) this.handleItemFailure(p, retryable, retryAfterMs);
+        }
       })
       .finally(() => {
+        for (const entry of entries) {
+          if (this.inflightKeys.get(entry.key) === entry.paras) this.inflightKeys.delete(entry.key);
+        }
         this.inflight--;
         this.inflightCtrls.delete(ctrl);
         if (this.host.active && this.queue.length) this.flush();
