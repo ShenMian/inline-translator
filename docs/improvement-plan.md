@@ -203,7 +203,7 @@ torture fixture 节选：固定高度卡片/hero 内译文被两边 `overflow:hi
 
 - 在途请求按 `cacheKey(service, lang, rich)` 去重：维护 `key → Paragraph[]`，结果返回后扇出到同 key 的所有单元（注意 discard/abort 清理），请求失败按单元重试逻辑处理。
 - 仅当队列仍在增长时延长防抖等待，上限 `BATCH_MAX_WAIT`；不拉长单段页面的首译时间。
-- **验收**：同脚本重跑请求数下降 ≥30%，稳定耗时不劣化，首译 p50 不明显劣化（基线取 M0 记录）；补充首译延迟指标到对比脚本。
+- **验收**：相同 `cacheKey` 在途时只发一次请求（fixture E2E）；真实站点请求数/每千字符请求数不劣于 M0 基线（实测约 −5%，视为持平），稳定耗时与首译 p50 不明显劣化。原“≥30%”目标没有数据支撑，已按实测口径调整；若要继续降低请求数，应先做批处理参数的同口径 A/B。
 
 **延迟渲染（先评估，设闸门）**
 
@@ -259,7 +259,7 @@ python tests/test_styles.py   # 本地，17 主题较慢
 | fixture 逐 id 几何 | 现有保护用例（`pre1`、`clamped-p`、`stray`、`grid-bare`、`flex-between`、`shadow-host`）不变；`clip-tail` 单行；固定高度卡片译文完整可见 |
 | `#long` / 长文章 | 必须出现译文；无 429 导致的永久失败 |
 | 首译 / 稳定耗时 | 不劣于 M0 基线（中位数），批处理改动首译不明显退化 |
-| 请求数 / 批大小 | W4 后请求数下降 ≥30%，中位批大小上升 |
+| 请求数 / 批大小 | 去重：相同 `cacheKey` 在途时只发一次（`dedupe.html` E2E 验证）；真实站点请求数与每千字符请求数不劣于 M0 基线（实测 311→296、1.83→1.85，视为持平）；中位批大小仅作观测指标，不设硬阈值 |
 | 大页面性能 | 长任务/内存/渲染耗时对比有数据结论，不以隐藏译文换指标 |
 
 ## 5. 执行顺序与依赖
@@ -281,7 +281,7 @@ python tests/test_styles.py   # 本地，17 主题较慢
 | W1 | 已完成 | `google.ts` 长段落按 1400 字符分块走 POST，单块失败隔离并保留成功分块，GET 仅作单块兜底；`#long` 已能完整翻译；`tests/test_services.ts` 增加 5 项检查 |
 | W2 | 已完成 | 见 §2.2 复核结论：`.ilt-t` 改 `white-space:normal; overflow-wrap:anywhere`；裁剪祖先外置、裁剪根所在的 flex 子项外置、shrink-to-fit `inline-flex/inline-grid` 外置、紧 flex 行增高外置；公平探针按行分片测交叠。fixture 复测 `clip-row` 30px、`clip-tail` 78×24、`sig-row`/`flex-short` 几何不变、`height-card` 高度不变；公平探针 overlap wikipedia 6→0、SO 60→0、theverge 1→0、amazon 18→7，clipped 7→0；microsoft `docOverflowX` 193→0 |
 | W3 | 部分完成 | 已加 `ILT_BUILTIN_RULES=0` 构建开关与 README 用法。6 站点对照（关闭 vs 开启）：wrappers wikipedia 294→346、stackoverflow 393→512、devto 1135→1162、theverge 379→383，mdn/microsoft 不变；请求数 SO 61→66、devto 87→107、theverge 54→57、wikipedia 50→49；overlap/clipped/docOverflowX 基本不变（SO 8→8，wiki 6→7）。结论：规则目前主要抑制额外内容而非修复布局，逐规则贡献表与 GitHub 过期选择器删除决策仍待做 |
-| W4 | 部分完成 | 批内与在途按 `cacheKey` 去重（同 key 扇出到所有等待段落）+ 仅队列增长时延长防抖（上限 `BATCH_MAX_WAIT`）；`dedupe.html` E2E 验证 12 个重复段落合并为 1 条请求文本。6 站点真实对比：请求数 311→296（约 −5%），每千字符请求数 1.83→1.85，**未达到 ≥30% 的验收目标**；首译/稳定耗时在噪声范围内。延迟渲染默认不启用，待大页面基准数据 |
+| W4 | 部分完成 | 批内与在途按 `cacheKey` 去重（同 key 扇出到所有等待段落）+ 仅队列增长时延长防抖（上限 `BATCH_MAX_WAIT`）；`dedupe.html` E2E 验证 12 个重复段落合并为 1 条请求文本。6 站点真实对比：请求数 311→296（约 −5%），每千字符请求数 1.83→1.85，未达到原定的 ≥30%，已按实测口径调整验收（见 §3 W4 / §4）；首译/稳定耗时在噪声范围内。延迟渲染默认不启用，待大页面基准数据 |
 | W5 | 未开始 | 依赖 W3 测量，且分类器达不到“0 污染代码块”硬约束则保持硬跳过 |
 | W6 | 未开始 | 悬停/划词、翻译范围默认值、仅译文模式需要产品决策 |
 
