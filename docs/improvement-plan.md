@@ -77,6 +77,8 @@
 | **剔除 Amazon（3 站点）** | **67 / 1** | **1 / 1** |
 
 > 口径说明：§1.1 的 `ovlp` 是采集脚本指标，§1.2 是有效矩形探针（外层 wrapper 为 0 尺寸时取子孙矩形并集，强制展开延迟渲染后再测）。两者对同一站点数值不同（SO 21 vs 60），验收与回归统一以本表面积/探针口径为准，不混用两套数字。严格 block-in-inline 在两边均为 0，此前的差异全部落在 inline-block/flex 等合法场景，不作为问题。
+>
+> 修复后复测（2026-12-18，同一探针，按行分片比较）：ILT overlap wikipedia 6→0、stackoverflow 60→0、theverge 1→0、amazon 18→7，clipped 0/1/0/6 → 0/0/0/0；IMT 同轮为 0/0/0/0（clipped SO 1、amazon 7）。Amazon 残余 7 处经 computed style 抽样均为与绝对定位兄弟元素（搜索下拉、星级 alt 文本）或表格行内另一个译文相交，不改变布局；amazon 的 `docOverflowX=43` 不带扩展时同样是 43，是站点自身溢出，不是 ILT 引入。
 
 ### 1.3 受控 fixture（`tests/fixtures/index.html` + 临时 torture.html）
 
@@ -253,7 +255,7 @@ python tests/test_styles.py   # 本地，17 主题较慢
 | --- | --- |
 | 公平探针 `overlap` | 4 站点（Amazon 至少单独重跑）目标为 0；任何残余需逐条截图/几何说明 |
 | `clipped` / `offscreen` | 不低于基线（ILT 原 7 / 11 不恶化；目标逐项修复，不影响正常内容可见性） |
-| `docOverflowX` | microsoft、amazon ≤ 1px；其他站点保持 0 |
+| `docOverflowX` | microsoft ≤ 1px（实测 193→0）；amazon 不高于不带扩展的基线（基线 43，实测 43，即 ILT 增加 0px）；其他站点保持 0 |
 | fixture 逐 id 几何 | 现有保护用例（`pre1`、`clamped-p`、`stray`、`grid-bare`、`flex-between`、`shadow-host`）不变；`clip-tail` 单行；固定高度卡片译文完整可见 |
 | `#long` / 长文章 | 必须出现译文；无 429 导致的永久失败 |
 | 首译 / 稳定耗时 | 不劣于 M0 基线（中位数），批处理改动首译不明显退化 |
@@ -277,9 +279,9 @@ python tests/test_styles.py   # 本地，17 主题较慢
 | --- | --- | --- |
 | M0 | 已完成 | 对比脚本/fixture/README 入仓 `tests/compare/`；`docOverflowX` 合计按 `max(0, …)`；补 `sig-row`/`nowrap-card`/`flex-short`/`height-card`/`pre-mixed`/`rtl-mixed`；新增 `inspect-overlaps.mjs` 诊断脚本 |
 | W1 | 已完成 | `google.ts` 长段落按 1400 字符分块走 POST，单块失败隔离并保留成功分块，GET 仅作单块兜底；`#long` 已能完整翻译；`tests/test_services.ts` 增加 5 项检查 |
-| W2 | 已完成 | 见 §2.2 复核结论：`.ilt-t` 改 `white-space:normal; overflow-wrap:anywhere`；裁剪祖先外置、裁剪根所在的 flex 子项外置、shrink-to-fit `inline-flex/inline-grid` 外置、紧 flex 行增高外置；公平探针按行分片测交叠。fixture 复测 `clip-row` 30px、`clip-tail` 78×24、`sig-row`/`flex-short` 几何不变、`height-card` 高度不变；SO 公平探针 overlap=0；microsoft `docOverflowX=0`（amazon 反爬未测） |
-| W3 | 部分完成 | 已加 `ILT_BUILTIN_RULES=0` 构建开关与 README 用法；全量 24 站点逐规则贡献表、GitHub 过期选择器删除决策待测量 |
-| W4 | 部分完成 | 批内与在途按 `cacheKey` 去重（同 key 扇出到所有等待段落）+ 仅队列增长时延长防抖（上限 `BATCH_MAX_WAIT`）；`dedupe.html` E2E 验证 12 个重复段落合并为 1 条请求文本；延迟渲染默认不启用，待大页面基准数据 |
+| W2 | 已完成 | 见 §2.2 复核结论：`.ilt-t` 改 `white-space:normal; overflow-wrap:anywhere`；裁剪祖先外置、裁剪根所在的 flex 子项外置、shrink-to-fit `inline-flex/inline-grid` 外置、紧 flex 行增高外置；公平探针按行分片测交叠。fixture 复测 `clip-row` 30px、`clip-tail` 78×24、`sig-row`/`flex-short` 几何不变、`height-card` 高度不变；公平探针 overlap wikipedia 6→0、SO 60→0、theverge 1→0、amazon 18→7，clipped 7→0；microsoft `docOverflowX` 193→0 |
+| W3 | 部分完成 | 已加 `ILT_BUILTIN_RULES=0` 构建开关与 README 用法。6 站点对照（关闭 vs 开启）：wrappers wikipedia 294→346、stackoverflow 393→512、devto 1135→1162、theverge 379→383，mdn/microsoft 不变；请求数 SO 61→66、devto 87→107、theverge 54→57、wikipedia 50→49；overlap/clipped/docOverflowX 基本不变（SO 8→8，wiki 6→7）。结论：规则目前主要抑制额外内容而非修复布局，逐规则贡献表与 GitHub 过期选择器删除决策仍待做 |
+| W4 | 部分完成 | 批内与在途按 `cacheKey` 去重（同 key 扇出到所有等待段落）+ 仅队列增长时延长防抖（上限 `BATCH_MAX_WAIT`）；`dedupe.html` E2E 验证 12 个重复段落合并为 1 条请求文本。6 站点真实对比：请求数 311→296（约 −5%），每千字符请求数 1.83→1.85，**未达到 ≥30% 的验收目标**；首译/稳定耗时在噪声范围内。延迟渲染默认不启用，待大页面基准数据 |
 | W5 | 未开始 | 依赖 W3 测量，且分类器达不到“0 污染代码块”硬约束则保持硬跳过 |
 | W6 | 未开始 | 悬停/划词、翻译范围默认值、仅译文模式需要产品决策 |
 
