@@ -283,7 +283,7 @@ python tests/test_styles.py   # 本地，17 主题较慢
 | W5 | 未开始 | 依赖 W3 测量，且分类器达不到“0 污染代码块”硬约束则保持硬跳过 |
 | W6 | 未开始 | 悬停/划词、翻译范围默认值、仅译文模式需要产品决策 |
 
-已验证：`npm run typecheck`、`npm test`、`npm run build`；E2E `test_extension.py --fixtures-only` 72/72、`test_popup.py` 18/18、`test_cache.py` 16/16、`test_pending.py` 21/21、`test_retry.py` 19/19。
+已验证：`npm run typecheck`、`npm test`、`npm run build`；E2E `test_extension.py --fixtures-only` 72/72、`test_popup.py` 18/18、`test_cache.py` 16/16、`test_pending.py` 21/21、`test_retry.py` 19/19、`test_styles.py`（CI headless）33/33。
 
 ## 6. 非目标
 
