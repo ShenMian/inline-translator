@@ -12,8 +12,11 @@ export class Viewport {
   private io: IntersectionObserver | null = null;
   private scrollerIos = new Map<Element, IntersectionObserver>();
   private ioTargets = new Map<Element, Paragraph[]>();
+  private host: ViewportHost;
 
-  constructor(private host: ViewportHost) {}
+  constructor(host: ViewportHost) {
+    this.host = host;
+  }
 
   start(): void {
     this.io = new IntersectionObserver((entries) => this.onIntersect(entries, this.io), {

@@ -20,8 +20,11 @@ export class Roots {
   private subRoots = new Set<Node>();
   private frameListeners = new WeakSet<HTMLIFrameElement>();
   private styleRoots = new Map<Document | ShadowRoot, () => void>();
+  private host: RootsHost;
 
-  constructor(private host: RootsHost) {}
+  constructor(host: RootsHost) {
+    this.host = host;
+  }
 
   applyStyles(root: Document | ShadowRoot): void {
     this.styleRoots.get(root)?.();

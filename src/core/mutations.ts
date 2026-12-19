@@ -24,8 +24,11 @@ export class Mutations {
   private dirtyTimer: ReturnType<typeof setTimeout> | null = null;
   private mutStats = new WeakMap<Element, { times: number[]; lastLen: number }>();
   private streamTimers = new Map<Element, ReturnType<typeof setTimeout>>();
+  private host: MutationsHost;
 
-  constructor(private host: MutationsHost) {}
+  constructor(host: MutationsHost) {
+    this.host = host;
+  }
 
   start(): void {
     if (typeof ResizeObserver === 'function') {

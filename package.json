@@ -15,7 +15,7 @@
     "zip": "wxt zip",
     "zip:firefox": "wxt zip --browser firefox",
     "typecheck": "tsc --noEmit",
-    "test": "node tests/test_filter.ts && node tests/test_services.ts && node tests/test_lang.ts",
+    "test": "node --import ./tests/loader.mjs tests/test_filter.ts && node --import ./tests/loader.mjs tests/test_services.ts && node --import ./tests/loader.mjs tests/test_lang.ts && node --import ./tests/loader.mjs tests/test_codec.ts && node --import ./tests/loader.mjs tests/test_services_extra.ts && node --import ./tests/loader.mjs tests/test_google.ts && node --import ./tests/loader.mjs tests/test_rules.ts && node --import ./tests/loader.mjs tests/test_settings.ts && node --import ./tests/loader.mjs tests/test_cache.ts && node --import ./tests/loader.mjs tests/test_lib_extra.ts && node --import ./tests/loader.mjs tests/test_dom_filter_walk.ts && node --import ./tests/loader.mjs tests/test_dom_serialize.ts && node --import ./tests/loader.mjs tests/test_dom_render.ts && node --import ./tests/loader.mjs tests/test_pipeline.ts && node --import ./tests/loader.mjs tests/test_core_dynamic.ts && node --import ./tests/loader.mjs tests/test_scroll.ts && node --import ./tests/loader.mjs tests/test_engine.ts",
     "postinstall": "wxt prepare"
   },
   "dependencies": {
@@ -24,6 +24,7 @@
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.5",
     "daisyui": "^5.8.0",
+    "happy-dom": "^20.8.3",
     "playwright-core": "^1.66.1",
     "publish-browser-extension": "^6.2.0",
     "tailwindcss": "^4.3.5",

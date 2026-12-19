@@ -9,11 +9,15 @@ import { WRAP_TAGS } from './serialize';
 export class Watcher {
   private mo: MutationObserver;
   private roots = new Set<Node>();
+  private onDirty: (containers: Set<Element>, textMutated: Set<Element>) => void;
+  private onBodySwap: () => void;
 
   constructor(
-    private onDirty: (containers: Set<Element>, textMutated: Set<Element>) => void,
-    private onBodySwap: () => void,
+    onDirty: (containers: Set<Element>, textMutated: Set<Element>) => void,
+    onBodySwap: () => void,
   ) {
+    this.onDirty = onDirty;
+    this.onBodySwap = onBodySwap;
     this.mo = new MutationObserver((muts) => this.handle(muts));
   }
 

@@ -1,7 +1,9 @@
-import { proxyFetch } from '../lib/messaging';
+import { proxyFetch, type ProxyRequest, type ProxyResponse } from '../lib/messaging';
 import type { Settings } from '../lib/settings';
 import { parseOpenAIArray } from './codec';
 import { parseRetryAfter, retryableStatus, ServiceError, ShapeError, splitOnShapeError, type TranslateService } from './types';
+
+type Fetcher = (req: ProxyRequest, signal?: AbortSignal) => Promise<ProxyResponse>;
 
 const LANG_NAMES: Record<string, string> = {
   'zh-CN': 'Simplified Chinese',
@@ -28,14 +30,14 @@ function parseArray(content: string, expected: number): string[] {
   return arr;
 }
 
-export function createOpenAI(cfg: Settings['openai']): TranslateService {
+export function createOpenAI(cfg: Settings['openai'], fetchImpl: Fetcher = proxyFetch): TranslateService {
   async function ask(texts: string[], langName: string, signal?: AbortSignal): Promise<string> {
     const system =
       `You are a professional web-page translator. Translate every string in the user's JSON array into ${langName}. ` +
       'Strict rules: preserve all placeholders exactly as-is and in place — <tN>...</tN> are inline markup wrappers, {{N}} are atomic tokens; ' +
       'translate only natural language; keep URLs, code, numbers and product names unchanged; ' +
       'return ONLY a JSON array of translated strings in the same order, no explanations.';
-    const res = await proxyFetch(
+    const res = await fetchImpl(
       {
         url: `${cfg.baseUrl.replace(/\/+$/, '')}/chat/completions`,
         method: 'POST',

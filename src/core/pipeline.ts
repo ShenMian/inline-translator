@@ -60,7 +60,11 @@ export class Pipeline {
   /** Skeleton indicators waiting for their batched geometry read + insert. */
   private pendingQueue = new Set<Paragraph>();
 
-  constructor(private host: PipelineHost) {}
+  private host: PipelineHost;
+
+  constructor(host: PipelineHost) {
+    this.host = host;
+  }
 
   status(): PipelineStatus {
     return {
