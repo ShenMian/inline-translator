@@ -231,15 +231,63 @@ def run_blocked(ctx, page, ext_id):
         check("blocked: stop mid-flight clears indicators", pending_count(page) == 0 and wrapper_count(page) == 0)
 
 
+def install_skeleton_observer(page):
+    """Capture #p1 skeleton geometry synchronously when it enters the DOM, before fast
+    translations can replace it between separate Playwright polling calls."""
+    page.evaluate(
+        """() => {
+            window.__iltSkeletonGeo = null;
+            const measure = () => {
+                const sk = document.querySelector('#p1 .ilt-p-sk');
+                if (!sk || sk.children.length === 0) return null;
+                const p = document.querySelector('#p1');
+                const nodes = [...p.childNodes].filter(n => !(n.nodeType === 1 && n.matches('.ilt-t, .ilt-p, .ilt-p-sk')));
+                if (nodes.length === 0) return null;
+                const r = document.createRange();
+                r.setStartBefore(nodes[0]); r.setEndAfter(nodes[nodes.length - 1]);
+                const rects = [...r.getClientRects()].filter(x => x.width > 1 && x.height > 1);
+                const lines = [];
+                for (const x of rects) {
+                    const m = lines.find(l => Math.abs(l.top - x.top) < 2);
+                    if (m) { m.left = Math.min(m.left, x.left); m.right = Math.max(m.right, x.right); m.h = Math.max(m.h, x.height); }
+                    else lines.push({top: x.top, left: x.left, right: x.right, h: x.height});
+                }
+                const bars = [...sk.children];
+                const srcH = lines.reduce((a, l) => a + l.h, 0);
+                const skH = bars.reduce((a, b) => a + b.getBoundingClientRect().height + parseFloat(getComputedStyle(b).marginBottom), 0);
+                return {
+                    lines: lines.length, bars: bars.length,
+                    widthsOk: bars.length === lines.length && bars.every((b, i) => Math.abs(b.getBoundingClientRect().width - (lines[i].right - lines[i].left)) <= 2),
+                    heightRatio: +(skH / srcH).toFixed(2),
+                    anim: getComputedStyle(bars[0]).animationName,
+                    text: sk.textContent, aria: sk.getAttribute('aria-hidden'),
+                };
+            };
+            const mo = new MutationObserver(() => {
+                if (window.__iltSkeletonGeo) return;
+                const geo = measure();
+                if (geo) {
+                    window.__iltSkeletonGeo = geo;
+                    mo.disconnect();
+                }
+            });
+            mo.observe(document.body, {childList: true, subtree: true});
+            const initial = measure();
+            if (initial) { window.__iltSkeletonGeo = initial; mo.disconnect(); }
+        }"""
+    )
+
+
 def run_success(ctx, page, ext_id):
     page.goto("http://127.0.0.1:8765/", wait_until="networkidle")
+    install_skeleton_observer(page)
     toggle(page)
     n = wait_pending_seen(page, timeout=8)
     check("success: skeleton appears while translating", n > 0, f"max={n}")
     geo = None
     deadline = time.time() + 4
     while time.time() < deadline and not geo:
-        geo = skeleton_geometry(page)
+        geo = page.evaluate("() => window.__iltSkeletonGeo")
         if not geo:
             time.sleep(0.05)
     check(
