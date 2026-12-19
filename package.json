@@ -19,16 +19,16 @@
     "postinstall": "wxt prepare"
   },
   "dependencies": {
-    "dompurify": "^3.4.17"
+    "dompurify": "^3.5.1"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.5",
-    "daisyui": "^5.8.0",
-    "happy-dom": "^20.8.3",
+    "daisyui": "^5.8.3",
+    "happy-dom": "^21.0.4",
     "playwright-core": "^1.66.1",
     "publish-browser-extension": "^6.2.0",
     "tailwindcss": "^4.3.5",
-    "typescript": "^5.6.0",
+    "typescript": "^7.1.2",
     "wxt": "^0.21.5"
   }
 }

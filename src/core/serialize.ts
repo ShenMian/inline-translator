@@ -277,11 +277,13 @@ const FORBID_TAGS = ['iframe', 'object', 'embed', 'form', 'input', 'button', 'te
 
 function sanitizeFragment(frag: DocumentFragment): DocumentFragment {
   try {
-    return DOMPurify.sanitize(frag, {
-      RETURN_DOM_FRAGMENT: true,
-      FORBID_TAGS,
-      ADD_ATTR: ['target', 'rel'],
-    });
+    return (
+      DOMPurify.sanitize(frag, {
+        RETURN_DOM_FRAGMENT: true,
+        FORBID_TAGS,
+        ADD_ATTR: ['target', 'rel'],
+      }) ?? frag
+    );
   } catch {
     // Strict Trusted-Types CSP rejected DOMPurify's internal policy creation; rebuild() already
     // constructed every element from an explicit tag/attribute allowlist and stripped unsafe URIs.
