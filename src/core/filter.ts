@@ -113,6 +113,21 @@ export function styleOf(el: Element, ctx: WalkContext): CSSStyleDeclaration {
   return s;
 }
 
+/** These displays count as inline (contents expands transparently); everything else is block.
+ *  Inline-level *containers* (inline-block/flex/grid/table) are paragraph boundaries when standing
+ *  alone (tab strips, chip rows), while phrasing inline-block/flex spans inside prose stay inline. */
+export const INLINE_DISPLAYS = new Set([
+  'inline', 'inline flow', 'contents',
+  'ruby', 'ruby-base', 'ruby-text', 'ruby-base-container', 'ruby-text-container',
+  'inline-list-item', 'math', 'inline-math',
+]);
+
+/** Inline-level displays for wrapper placement decisions (includes the containers above). */
+export const INLINE_LEVEL_DISPLAYS = new Set([
+  ...INLINE_DISPLAYS,
+  'inline-block', 'inline-flex', 'inline-grid', 'inline-table',
+]);
+
 /** Sites often set translate="no" / .notranslate on <html>, <body> or #root/#app solely to stop
  *  Chrome's destructive built-in translator from crashing React/Vue; don't let that lock us out. */
 function isRootNoTranslateShield(el: Element): boolean {
@@ -142,7 +157,10 @@ function isVisuallyClipped(s: CSSStyleDeclaration): boolean {
 export function isHardSkipped(el: Element, ctx: WalkContext): boolean {
   if (isOurs(el) || DROP_TAGS.has(tagOf(el))) return true;
   if (el.hasAttribute('data-ilt-skip')) return true;
-  if (el.getAttribute('aria-hidden') === 'true' || (el as HTMLElement).hidden) return true;
+  if ((el as HTMLElement).hidden) return true;
+  // aria-hidden only removes content from the accessibility tree; visible block prose inside it
+  // (e.g. ONS interactive charts with a screen-reader fallback) still needs translation.
+  if (el.getAttribute('aria-hidden') === 'true' && INLINE_LEVEL_DISPLAYS.has(styleOf(el, ctx).display)) return true;
   if ((el as HTMLElement).isContentEditable) return true;
   if (safeMatches(el, GLOBAL_IGNORE_SEL) || (ctx.ignoreSel !== '' && safeMatches(el, ctx.ignoreSel))) return true;
   const sr = getShadow(el);

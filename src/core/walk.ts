@@ -1,21 +1,8 @@
-import { getShadow, isAtomic, isHardSkipped, isInlineKeep, isOurs, isValidText, safeMatches, shouldSkip, styleOf, tagOf } from './filter';
+import { getShadow, INLINE_DISPLAYS, INLINE_LEVEL_DISPLAYS, isAtomic, isHardSkipped, isInlineKeep, isOurs, isValidText, safeMatches, shouldSkip, styleOf, tagOf } from './filter';
 import { serializeRun, WRAP_TAGS } from './serialize';
 import type { Paragraph, Root, WalkContext } from './types';
 
-/** These displays count as inline (contents expands transparently); everything else is block.
- *  Inline-level *containers* (inline-block/flex/grid/table) are paragraph boundaries when standing
- *  alone (tab strips, chip rows), while phrasing inline-block/flex spans inside prose stay inline. */
-const INLINE_DISPLAYS = new Set([
-  'inline', 'inline flow', 'contents',
-  'ruby', 'ruby-base', 'ruby-text', 'ruby-base-container', 'ruby-text-container',
-  'inline-list-item', 'math', 'inline-math',
-]);
-
-/** Inline-level displays for wrapper placement decisions (includes the containers above). */
-export const INLINE_LEVEL_DISPLAYS = new Set([
-  ...INLINE_DISPLAYS,
-  'inline-block', 'inline-flex', 'inline-grid', 'inline-table',
-]);
+export { INLINE_LEVEL_DISPLAYS };
 
 const DROP_CAP_TAGS = new Set(['SPAN', 'B', 'STRONG', 'EM', 'I', 'FONT']);
 const WIDGET_ROLES = new Set(['button', 'tab', 'menuitem', 'option', 'switch']);

@@ -217,9 +217,12 @@ function makeCtx(overrides: Partial<WalkContext> = {}): WalkContext {
   const skipAttr = make('div');
   skipAttr.setAttribute('data-ilt-skip', '');
   check('isHardSkipped honors data-ilt-skip', filter.isHardSkipped(skipAttr, ctx));
-  const ariaHidden = make('div');
+  const ariaHidden = make('span', 'display:inline');
   ariaHidden.setAttribute('aria-hidden', 'true');
-  check('isHardSkipped skips aria-hidden=true', filter.isHardSkipped(ariaHidden, ctx));
+  check('isHardSkipped skips inline aria-hidden=true decorations', filter.isHardSkipped(ariaHidden, ctx));
+  const ariaHiddenBlock = make('div', 'display:block');
+  ariaHiddenBlock.setAttribute('aria-hidden', 'true');
+  check('isHardSkipped allows block aria-hidden=true containers', !filter.isHardSkipped(ariaHiddenBlock, ctx));
   const ariaShown = make('div');
   ariaShown.setAttribute('aria-hidden', 'false');
   check('isHardSkipped allows aria-hidden=false', !filter.isHardSkipped(ariaShown, ctx));
@@ -404,6 +407,14 @@ eq('hashText is deterministic', walk.hashText('repeat me'), walk.hashText('repea
     eq('extractParagraphs traverses display:contents wrappers', ps.length, 1);
     eq('display:contents run belongs to the outer block', ps[0]?.root.id, 'host');
     eq('display:contents run keeps inline formatting', ps[0]?.rich, 'Inner <t0>text</t0>');
+  }
+  {
+    const { ps } = extract('<div aria-hidden="true"><p>Visible chart prose</p></div>');
+    deepEq('extractParagraphs translates prose inside block aria-hidden containers', ps.map((p) => p.text), ['Visible chart prose']);
+  }
+  {
+    const { ps } = extract('<p>Read docs <span aria-hidden="true" style="display:inline">↗</span> now</p>');
+    eq('inline aria-hidden decoration stays out of prose', ps[0]?.text, 'Read docs now');
   }
   {
     const { ps } = extract('<div>Hello <span style="display:none">hidden</span><script>bad()</script> world</div>');
