@@ -370,6 +370,30 @@ export function removePending(p: Paragraph): void {
   p.pending = undefined;
 }
 
+/** Whether `w` exceeds any clipping ancestor, used to test a layout tweak before committing it. */
+function isClippedByAncestor(w: HTMLElement): boolean {
+  const doc = w.ownerDocument ?? document;
+  const body = doc.body;
+  const html = doc.documentElement;
+  if (!body || !html) return false;
+  const wr = w.getBoundingClientRect();
+  let p = w.parentElement;
+  for (let depth = 0; p && p !== body && p !== html && depth < 12; depth++, p = p.parentElement) {
+    const cs = winOf(p).getComputedStyle(p);
+    const clipX = CLIP_OVERFLOWS.has(cs.overflowX);
+    const clipY = CLIP_OVERFLOWS.has(cs.overflowY);
+    if (!clipX && !clipY) continue;
+    const r = p.getBoundingClientRect();
+    if (
+      (clipY && (wr.bottom > r.bottom + 1 || wr.top < r.top - 1)) ||
+      (clipX && (wr.right > r.right + 1 || wr.left < r.left - 1))
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /** If the wrapper landed inside a clipping ancestor (fixed-height card/hero, carousel slide),
  *  move it right after that ancestor (and outside its flex/grid container) so it stays visible.
  *  Runs only after an overflow:hidden/clip ancestor is actually found, avoiding layout reads for
@@ -415,6 +439,15 @@ function relocateClipped(w: HTMLElement): void {
       d++;
     }
     if (!culprit) return;
+    // Short inline labels inside tight fixed-width parents (tab strips with padded links) wrap
+    // onto a second line that spills out of the clip box. Keeping the translation on the label's
+    // line often fits within the parent's padding; only relocate when nowrap is still clipped.
+    if (w.classList.contains('ilt-inline') && w.style.whiteSpace !== 'nowrap') {
+      const prev = w.style.whiteSpace;
+      w.style.whiteSpace = 'nowrap';
+      if (!isClippedByAncestor(w)) return;
+      w.style.whiteSpace = prev;
+    }
     let target = culprit;
     while (target.parentElement && target.parentElement !== body && target.parentElement !== html) {
       const pd = winOf(target.parentElement).getComputedStyle(target.parentElement).display;
@@ -495,19 +528,31 @@ export function renderTranslation(p: Paragraph, nodes: Node[], lang: string, blo
     // A tight flex/grid row (fixed width signature line, toolbar) must not grow taller because
     // its short labels got inline translations; move the wrapper right after that row instead.
     if (flexBox && flexBaseline && flexBox.contains(w) && w.isConnected) {
-      const grewHeight = flexBox.getBoundingClientRect().height > flexBaseline.height + 2;
-      const overflowX = flexBox.scrollWidth > flexBox.clientWidth + 2 && flexBox.scrollWidth > flexBaseline.scrollWidth + 2;
-      if (grewHeight || overflowX) {
-        const doc2 = winOf(flexBox).document;
-        const body = doc2.body;
-        const html = doc2.documentElement;
-        let target: Element = flexBox;
-        while (target.parentElement && target.parentElement !== body && target.parentElement !== html) {
-          if (FLEX_DISPLAYS.has(winOf(target.parentElement).getComputedStyle(target.parentElement).display)) target = target.parentElement;
-          else break;
+      const fb = flexBox;
+      const base = flexBaseline;
+      const overflows = () =>
+        fb.getBoundingClientRect().height > base.height + 2 ||
+        (fb.scrollWidth > fb.clientWidth + 2 && fb.scrollWidth > base.scrollWidth + 2);
+      if (overflows()) {
+        let fixed = false;
+        if (w.classList.contains('ilt-inline') && w.style.whiteSpace !== 'nowrap') {
+          const prev = w.style.whiteSpace;
+          w.style.whiteSpace = 'nowrap';
+          if (!overflows() && !isClippedByAncestor(w)) fixed = true;
+          else w.style.whiteSpace = prev;
         }
-        const tp = target.parentElement;
-        if (tp) tp.insertBefore(w, target.nextSibling);
+        if (!fixed) {
+          const doc2 = winOf(fb).document;
+          const body = doc2.body;
+          const html = doc2.documentElement;
+          let target: Element = fb;
+          while (target.parentElement && target.parentElement !== body && target.parentElement !== html) {
+            if (FLEX_DISPLAYS.has(winOf(target.parentElement).getComputedStyle(target.parentElement).display)) target = target.parentElement;
+            else break;
+          }
+          const tp = target.parentElement;
+          if (tp) tp.insertBefore(w, target.nextSibling);
+        }
       }
     }
   }

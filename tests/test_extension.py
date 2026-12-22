@@ -573,6 +573,13 @@ def run_fixture(page):
                     wrapH: wr ? Math.round(wr.height) : 0,
                 };
             };
+            const clipTabs = document.getElementById('clip-tabs');
+            const tabRects = clipTabs.getBoundingClientRect();
+            const tabWraps = Array.from(clipTabs.querySelectorAll('span > .ilt-t'));
+            const tabsOk = tabWraps.length === 2 && tabWraps.every((w) => {
+                const r = w.getBoundingClientRect();
+                return r.top >= tabRects.top - 1 && r.bottom <= tabRects.bottom + 1;
+            });
             const card = document.getElementById('height-card');
             const cardWrap = Array.from(document.querySelectorAll('.ilt-t')).find(w => w.textContent.includes('Summary text inside'));
             const cr = card.getBoundingClientRect();
@@ -581,6 +588,11 @@ def run_fixture(page):
             const fullyInside = !!wr && wr.top >= cr.top - 1 && wr.bottom <= cr.bottom + 1;
             return {
                 tail: info('clip-tail'), sig: info('sig-row'), short: info('flex-short'),
+                clipTabs: {
+                    h: Math.round(tabRects.height),
+                    inside: tabWraps.length,
+                    ok: tabsOk,
+                },
                 card: {
                     h: Math.round(cr.height),
                     inside: card.querySelectorAll('.ilt-t').length,
@@ -604,6 +616,11 @@ def run_fixture(page):
         "fixture: shrink-to-fit label keeps its width",
         bool(geom and geom["short"] and abs(geom["short"]["w"] - 108) <= 2),
         str(geom and geom["short"]),
+    )
+    check(
+        "fixture: padded tab labels keep their translations inline inside the clipped row",
+        bool(geom and geom["clipTabs"] and geom["clipTabs"]["ok"] and geom["clipTabs"]["h"] <= 70),
+        str(geom and geom["clipTabs"]),
     )
     check(
         "fixture: fixed-height card keeps height and shows unclipped translation",
