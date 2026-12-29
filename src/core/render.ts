@@ -247,10 +247,19 @@ function insertionSpot(p: Paragraph): { parent: Node; after: Node } | null {
   ) {
     const cs = winOf(root).getComputedStyle(root);
     if (CLIP_OVERFLOWS.has(cs.overflowX) || CLIP_OVERFLOWS.has(cs.overflowY) || cs.textOverflow === 'ellipsis') {
-      // A clipped root that is itself a flex/grid item would grow its flex-item parent when the
-      // wrapper is inserted inside it; keep the wrapper as a sibling slot next to that item instead.
+      // A clipped root that is itself the sole child of a flex/grid item would grow that item when
+      // the wrapper is inserted inside it; keep the wrapper as a sibling slot next to that item.
+      // Multi-child containers (e.g. an article body whose first <p> uses overflow:clip for drop-cap
+      // containment) must keep the wrapper right after `root` to preserve order and avoid extra flex columns.
       const grand = parentEl.parentElement;
-      if (grand && grand !== root.ownerDocument?.body && FLEX_DISPLAYS.has(winOf(grand).getComputedStyle(grand).display)) {
+      if (
+        grand &&
+        grand !== root.ownerDocument?.body &&
+        FLEX_DISPLAYS.has(winOf(grand).getComputedStyle(grand).display) &&
+        Array.from(parentEl.childNodes).every(
+          (c) => c === root || isOurs(c) || (c.nodeType !== Node.ELEMENT_NODE && !/\S/.test(c.nodeValue ?? '')),
+        )
+      ) {
         return { parent: grand, after: parentEl };
       }
       return { parent: parentEl, after: root };

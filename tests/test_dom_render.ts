@@ -295,6 +295,28 @@ function sandbox(html: string): HTMLElement {
   render.removeWrapper(p);
 }
 {
+  // Multi-child article body inside a flex container (e.g. Substack drop-cap first <p> with overflow:clip):
+  // keep the translation directly after the paragraph rather than hoisting it out of the article body.
+  sandbox('<div id="flex" style="display:flex"><div id="body"><p id="p1" style="overflow:clip">First paragraph</p><p id="p2">Second paragraph</p></div></div>');
+  const body = document.getElementById('body')! as HTMLElement;
+  const p1 = makeP(document.getElementById('p1')!, 'First paragraph');
+  render.renderTranslation(p1, [document.createTextNode('第一段')], 'zh-CN');
+  eq('clipped first paragraph in multi-child body stays inside body', p1.wrapper?.parentNode, body);
+  eq('clipped first paragraph wrapper immediately follows first paragraph', p1.wrapper?.previousSibling, p1.root);
+  render.removeWrapper(p1);
+}
+{
+  // Single-child flex item wrapping a clipped root still promotes the wrapper beside that flex item.
+  sandbox('<div id="flex" style="display:flex"><div id="item"><p id="p" style="overflow:hidden">Only child</p></div></div>');
+  const flex = document.getElementById('flex')! as HTMLElement;
+  const item = document.getElementById('item')! as HTMLElement;
+  const p = makeP(document.getElementById('p')!, 'Only child');
+  render.renderTranslation(p, [document.createTextNode('唯一子元素')], 'zh-CN');
+  eq('clipped sole child inside flex item promotes wrapper to flex container', p.wrapper?.parentNode, flex);
+  eq('promoted wrapper follows the flex item', p.wrapper?.previousSibling, item);
+  render.removeWrapper(p);
+}
+{
   const box = sandbox('<div id="chip" style="display:inline-flex">Chip</div>');
   const root = document.getElementById('chip')! as HTMLElement;
   const p = makeP(root, 'Chip');
